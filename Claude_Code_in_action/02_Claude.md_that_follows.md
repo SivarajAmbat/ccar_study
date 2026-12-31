@@ -1,52 +1,160 @@
-[Outline] A CLAUDE.md That Follows — Study Cheatsheet
-Sources
-A CLAUDE.md That Follows.html — Full course content from Claude Code in Action
-Quiz results from conversation — 4 wrong answers to highlight as focus areas
-Core Thesis
-A single-page, landscape, information-dense cheatsheet that covers every key concept from the article, organized into visual sections with tables, callouts, and color-coded focus areas for the 4 quiz topics the user got wrong.
+A CLAUDE.md That Follows — Study Cheatsheet
+Core Principle: The leaner the file, the more of it Claude follows. Every line competes for attention.
 
-Layout
-Format: DOCX, landscape orientation, single page
-Design: Dense but clean, using tables, icons/symbols, and concise text
-Color coding: Subtle highlights/callouts for the 4 focus areas (hooks vs CLAUDE.md, --bare flag, import syntax, bug report mindset)
-[Outline] Section 1: Header Banner
-Title: "A CLAUDE.md That Follows — Study Cheatsheet" Subtitle: "Claude Code in Action | Core Principle: The leaner the file, the more of it Claude follows."
+1. The Four CLAUDE.md Locations
+Table
 
-[Outline] Section 2: The Core Concept (left column, top)
-Brief explanation: CLAUDE.md is guidance, not enforced configuration. Every line competes for attention. Longer file = less reliable rule-following.
 
-[Outline] Section 3: Four CLAUDE.md Locations (table)
-Table with columns: Location | Purpose | Scope | Key Detail
 
-Managed Policy — org-level, platform team controls, skipped with --bare ⚠️ FOCUS AREA
-User (~/.claude/CLAUDE.md) — personal preferences, all projects on machine
-Project (CLAUDE.md) — shared team file, checked into repo
-Local (CLAUDE.local.md) — personal notes for one repo, add to .gitignore
-[Outline] Section 4: Hard Rules vs. Guidance (⚠️ FOCUS AREA)
-Table comparing CLAUDE.md (guidance/polite request/can be missed) vs. Hooks (code/runs before action/actually blocks action/real enforcement). Highlight: "Never push to main" → belongs in a hook, NOT CLAUDE.md.
+#
 
-[Outline] Section 5: Import Syntax (⚠️ FOCUS AREA)
-Syntax: @.claude/conventions/code-style.md
-NOT import() or #include
-Purpose: Organization only — does NOT reduce context load
-Everything loads up front at launch
-[Outline] Section 6: Rule Writing Best Practices (table)
-Table with columns: Principle | ❌ Bad Example | ✅ Good Example
 
-Be specific & checkable: "Follow best practices for API routes" → "Put new API routes in src/api/handlers, one per file"
-Name the replacement: "Don't use default exports" → "Use named exports, not default exports"
-Word plainly: "IMPORTANT: YOU MUST..." → Plain, simple wording (emphasis causes over-application)
-[Outline] Section 7: Maintenance Mindset (⚠️ FOCUS AREA)
-Treat CLAUDE.md as living code
-When Claude does wrong → it's a bug report against your CLAUDE.md (NOT a hooks issue, NOT a Claude bug)
-Tell Claude: "add that to the CLAUDE.md file"
-[Outline] Section 8: Bottom Line Checklist
-Compact checklist of 5 key takeaways:
+Location
 
-Move hard rules to hooks
-Organize with imports (doesn't reduce context)
-Make rules specific & checkable, name replacements
-Word rules plainly — no shouting
-Keep revising when Claude gets things wrong
-[Outline] Footer
-"⚠️ = Focus Area from Quiz (Q4, Q8, Q10, Q18)" with color legend
+
+Purpose
+
+
+...
+
+
+1	Managed Policy	Org-level rules by platform team	...
+2	User (~/.claude/CLAUDE.md)	Personal preferences	...
+3	Project (CLAUDE.md)	Shared team conventions	...
+4	Local (CLAUDE.local.md)	Personal repo-specific notes	...
+Open artifact
+All four locations stack together at launch.
+
+2. Hard Rules vs. Guidance ⚠️ Focus Area
+Table
+
+
+
+#
+
+
+Aspect
+
+
+CLAUDE.md (Guidance)
+
+
+...
+
+
+1	Nature	Polite request, soft convention	...
+2	Reliability	Can be missed as file grows	...
+3	Example	"Prefer named exports"	...
+4	When to use	Conventions, style preferences	...
+Open artifact
+Key takeaway: If a rule must never be broken, put it in a hook, not CLAUDE.md.
+
+3. Import Syntax ⚠️ Focus Area
+Table
+
+
+
+#
+
+
+Key Point
+
+
+Details
+
+
+1	Syntax	@.claude/conventions/code-style.md
+2	NOT this	import("path") or #include "path"
+3	Purpose	Organization and readability only
+4	Context load	Does NOT reduce it — everything loads up front at launch
+5	Lazy loading?	No — imports are not lazy, all content loads immediately
+Open artifact
+4. Rule Writing Best Practices
+Table
+
+
+
+#
+
+
+Principle
+
+
+❌ Bad
+
+
+...
+
+
+1	Be specific and checkable	"Follow best practices for API routes"	...
+2	Name the replacement	"Don't use default exports"	...
+3	Word plainly	"IMPORTANT: YOU MUST always..."	...
+4	Avoid emphasis	"NEVER do X!!!"	...
+Open artifact
+Why no shouting? Words like "IMPORTANT" and "YOU MUST" mostly cause Claude to over-apply the rule, not follow it better.
+
+5. Maintenance Mindset ⚠️ Focus Area
+Table
+
+
+
+#
+
+
+Key Point
+
+
+Details
+
+
+1	Treat as	Living code — not a static config file
+2	When Claude does wrong	It's a bug report against your CLAUDE.md
+3	NOT this	Not a Claude bug, not a hooks issue
+4	Fix method	Tell Claude: "Add that to the CLAUDE.md file"
+5	Philosophy	Update the file as a bug fix rather than manually correcting errors repeatedly
+Open artifact
+6. Quick Reference Checklist
+Table
+
+
+
+#
+
+
+Action
+
+
+Why
+
+
+1	✅ Keep CLAUDE.md lean	Fewer rules = more reliably followed
+2	✅ Move hard rules to hooks	Hooks enforce; CLAUDE.md suggests
+3	✅ Organize with imports	Readability only — context stays the same
+4	✅ Make rules specific and checkable	Vague rules are the #1 reason rules fail
+5	✅ Name replacements, not just bans	Claude needs to know what TO do
+6	✅ Word plainly, no shouting	Emphasis causes over-application
+7	✅ Revise when Claude errs	Treat mistakes as CLAUDE.md bugs
+Open artifact
+7. Quiz Focus Areas (Q4, Q8, Q10, Q18)
+Table
+
+
+
+#
+
+
+Question
+
+
+What I Got Wrong
+
+
+...
+
+
+1	Q4: Hook vs. CLAUDE.md difference	Said hooks run after actions	...
+2	Q8: --bare flag behavior	Said only imports load	...
+3	Q10: Import syntax	Chose import("path")	...
+4	Q18: When Claude does wrong	Said it means hooks are broken	...
+Open artifact
+Source: Claude Code in Action — "A CLAUDE.md That Follows"
