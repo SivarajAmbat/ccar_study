@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 10. Integration</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 10. Integration</h1>
+<figure><img src="images/ch10-chapter-illustration.png" alt=""/></figure>
+<p>Integration is the heaviest Professional domain, because production systems fail at their boundaries. A model may reason well, a prompt may be clear and a workflow may look sensible. The system can still fail. A tool has too much authority, a retrieval index returns the wrong evidence, an OAuth token is over-scoped, or observability stops at the API response.</p>
+<p>The Foundations chapters introduced tool use, MCP, Claude Code and structured outputs. This chapter assumes that base and moves to integration judgement:</p>
+<ul>
+<li>which integration mechanism to use;</li>
+<li>how much capability to expose;</li>
+<li>how to secure it;</li>
+<li>how to choose a retrieval pattern;</li>
+<li>how much context to load upfront;</li>
+<li>how to manage accuracy-latency-cost trade-offs; and</li>
+<li>how to make failures observable at scale.</li>
+</ul>
+<p>The centre of gravity is simple: integration design should reduce the amount of judgement the model has to improvise. A strong integration gives Claude the right tools, the right data, the right constraints and the right feedback. It does not ask the model to compensate for an unsafe boundary.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Evaluate tool and agent configurations for capability bloat</li>
+<li>Select the right integration mechanism across direct API tools, MCP, CLI workflows and agent-to-agent delegation</li>
+<li>Identify MCP transport security threats and select the countermeasures the protocol mandates</li>
+<li>Analyse authentication and authorisation requirements to identify security gaps</li>
+<li>Design chunking, indexing and retrieval strategies matched to data shape and query pattern</li>
+<li>Measure retrieval and generation quality separately and diagnose which pipeline layer failed</li>
+<li>Evaluate progressive discovery against monolithic context loading</li>
+<li>Evaluate accuracy-latency-cost trade-offs and justify configuration decisions</li>
+<li>Select observability strategies for Claude systems operating at scale</li>
+</ul>
+<h2>Capability Bloat</h2>
+<p>Capability bloat is what happens when an agent has more tools, permissions, resources or context than the task needs. It is not only a security problem. It is also a cost, latency and reliability problem.</p>
+<p>Tool definitions consume context. Similar tools make selection harder. Broad tools return broad results, which pollute the conversation with irrelevant material. Destructive tools increase the <strong>blast radius</strong>: the extent of the harm a single bad decision can do, set by what the agent’s tools are authorised to do to systems and data. A support assistant that only needs to read orders and open tickets should not also have refund approval, account deletion, payroll export and database-admin tools in the same active tool set. The term carries a second, unrelated sense in release engineering — the share of users exposed to a bad release candidate — and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> uses it that way when discussing canaries.</p>
+<p>The Professional design question is this: what is the minimum capability needed for this role, at this point in the workflow, under this user’s authority?</p>
+<p><strong>Table 10-1. Capability-bloat symptoms and responses</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely capability-bloat issue</th><th>Better response</th></tr>
+</thead>
+<tbody>
+<tr><td>The model calls irrelevant tools</td><td>Tool set is too large or descriptions overlap</td><td>Remove unused tools, consolidate related tools and clarify descriptions.</td></tr>
+<tr><td>The prompt is dominated by tool schemas</td><td>Too many tools are loaded upfront</td><td>Use progressive discovery or deferred tool loading where appropriate.</td></tr>
+<tr><td>A low-risk user can trigger high-risk actions</td><td>Permissions are scoped to the agent rather than the user and task</td><td>Enforce authorisation before tool execution.</td></tr>
+<tr><td>Tool results are huge and noisy</td><td>Tools return raw system output rather than task-shaped results</td><td>Redesign response shape and summarise at the tool boundary.</td></tr>
+<tr><td>Evaluation failures cluster around tool choice</td><td>Capability menu is ambiguous</td><td>Add tool-choice constraints or split workflows by intent.</td></tr>
+</tbody>
+</table>
+<p>The “constrain, don’t add” heuristic is central here:</p>
+<ul>
+<li>If an agent misuses a tool, adding another instruction may help only when the tool is genuinely needed and the mistake is descriptive.</li>
+<li>If the tool should not be available, remove it or gate it.</li>
+<li>If only some users may use it, enforce that in the application or identity layer.</li>
+<li>If the tool is needed only after a previous step, load it then. <em>Progressive Discovery</em>, later in this chapter, generalises that move from capability to context.</li>
+</ul>
+<p>Anthropic’s tool-use documentation makes the same architectural point: tool definitions are part of the model’s working context.<a class="fnref" id="fnref15-1" href="#fn15-1"><sup>1</sup></a> Its tool-search guidance extends that to large catalogues, which need deliberate management rather than wholesale loading.<a class="fnref" id="fnref15-2" href="#fn15-2"><sup>2</sup></a></p>
+<p>Two cautions temper the instinct to prune. The first is a caching cost. Tool definitions sit at the very front of the cached prefix, so churning the catalogue between requests invalidates every downstream cache layer. Where a tool is only sometimes appropriate, prefer a stable definition constrained by <code>tool_choice</code> over adding and removing it.</p>
+<p>The second is that an MCP tool’s own annotations — read-only, destructive, idempotent — are hints rather than guarantees. An unannotated tool must be assumed mutating and destructive, and annotations only ever loosen that assumption. A malicious server can mark a destructive tool read-only to slip past a gate. Trust the annotations only as far as you trust the server, per server rather than per tool, and enforce the consequential gate in the client.</p>
+<h2>Protocol and Mechanism Selection</h2>
+<h3>Choosing the Mechanism</h3>
+<p>Before securing an integration, decide what kind of integration it is. Claude systems can connect through several mechanisms, and the choice determines which security surface you inherit.</p>
+<ul>
+<li>Direct API tool use is often best when your application owns the tool schema, execution, authorisation and audit path.</li>
+<li>MCP is useful when multiple hosts need a standard way to discover and use external tools, resources and prompts. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> sets out the three primitives and their control model.</li>
+<li>Claude Code and CLI workflows are natural fits for developer automation, repository work and CI/CD.</li>
+<li>Agent-to-agent integration is useful when specialised agents own distinct tasks or contexts.</li>
+</ul>
+<p><strong>Table 10-2. Integration mechanism selection</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Prefer when</th><th>Avoid when</th></tr>
+</thead>
+<tbody>
+<tr><td>Direct API tool use</td><td>You control the application and need tight authorisation, validation and custom execution</td><td>Many hosts need reusable integration semantics.</td></tr>
+<tr><td>MCP</td><td>You need a standard protocol for reusable tools, resources, prompts or server discovery</td><td>A simple private application tool would be easier and safer.</td></tr>
+<tr><td>CLI or Claude Code workflow</td><td>The task is developer-facing, repository-bound or CI/CD-oriented</td><td>End users need a governed product workflow rather than a developer agent.</td></tr>
+<tr><td>Agent-to-agent delegation</td><td>Tasks require specialist context isolation, independent lifecycles or parallel work, or two organisations must coordinate without exposing internal systems</td><td>A single deterministic tool call would solve the problem.</td></tr>
+</tbody>
+</table>
+<h3>Delivery-Route Evidence</h3>
+<p>Apply the selection in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-solution-design">Chapter 8</a> to the actual deployment. The table below names route boundaries, not blanket feature or compliance approvals. Every route still requires confirmation of model availability, tool support, geography, retention, logs, commercial terms and measured latency for the proposed workload.</p>
+<p><strong>Table 10-3. Route boundaries and deployment checks</strong></p>
+<table>
+<thead>
+<tr><th>Route</th><th>Operator and identity boundary</th><th>Deployment evidence still required</th></tr>
+</thead>
+<tbody>
+<tr><td>First-party Claude API</td><td>Anthropic service and organisation/workspace access</td><td>Key ownership, feature eligibility, geography policy and application traces.</td></tr>
+<tr><td>Amazon Bedrock</td><td>AWS-operated service; AWS access controls</td><td>Model-specific endpoint and identity setup, inference profile, regional boundary and service logs.</td></tr>
+<tr><td>Google Cloud Claude offering</td><td>Google-operated route; Google Cloud project and identity</td><td>Model/endpoint interface, project permissions, regional processing and logging configuration.</td></tr>
+<tr><td>Microsoft Foundry</td><td>Anthropic-operated on Azure; Foundry resource authentication supports Entra ID</td><td>Resource permissions, deployment type, supported features and audit/export coverage.</td></tr>
+<tr><td>Claude Platform on AWS</td><td>Anthropic-operated on AWS, distinct from Bedrock</td><td>Workspace and AWS identity configuration, marketplace terms, features and operational responsibility.</td></tr>
+</tbody>
+</table>
+<p>The platform matrix establishes the operator distinction.<a class="fnref" id="fnref15-3" href="#fn15-3"><sup>3</sup></a> Bedrock interfaces depend on the chosen model generation, so verify the matching integration reference rather than copying a legacy request shape.<a class="fnref" id="fnref15-4" href="#fn15-4"><sup>4</sup></a> Google Cloud has its own endpoint and authentication instructions.<a class="fnref" id="fnref15-5" href="#fn15-5"><sup>5</sup></a> Foundry’s documented Entra ID option does not authorise an application’s end users to access each other’s records.<a class="fnref" id="fnref15-6" href="#fn15-6"><sup>6</sup></a> Claude Platform on AWS has separate setup and billing semantics from Bedrock.<a class="fnref" id="fnref15-7" href="#fn15-7"><sup>7</sup></a></p>
+<p>For every route, connect provider request identifiers to the application’s tenant, source version and decision record. Assign an owner for access review, invoice reconciliation and incident escalation. Test denials and trace completeness at the application boundary. Moving procurement to a marketplace does not automatically move these duties to that marketplace.</p>
+<p>Agent-to-agent is easy to read as an internal pattern only (an orchestrator handing work to specialists inside one system). That reading misses the case where it is the only sound answer. Consider two autonomous agents owned by <em>different</em> organisations that must coordinate: a supplier’s agent and a buyer’s agent, or a broker’s agent and an underwriter’s agent. Neither organisation can hand the other its tools, its credentials or direct access to its internal systems, and neither wants to.</p>
+<p>Agent-to-agent resolves this by making each agent the trust boundary for its own side. Each mediates access to its own organisation’s systems, holds its own credentials, applies its own authorisation and exposes to the counterparty only what it chooses to send and receive. The other side sees an interface, not an estate. Nothing crosses the boundary except the messages each agent decides to send, and each organisation’s authorisation stays enforced where that organisation controls it.</p>
+<p>The “prefer when” column only implies a deciding question for the other mechanisms. It is a useful one to carry into the exam: <strong>does anything need to discover the capability?</strong></p>
+<p><strong>Table 10-4. The discovery question: MCP or direct integration</strong></p>
+<table>
+<thead>
+<tr><th>If…</th><th>Then</th></tr>
+</thead>
+<tbody>
+<tr><td>Many consumers (several hosts, several teams, tools that change at runtime) need a standardised, discoverable, reusable access point</td><td>MCP. Its discovery and interoperability semantics are the value being bought.</td></tr>
+<tr><td>The call is deterministic, tightly scoped and made inside a pipeline you already own, with a fixed set of known consumers, no discovery layer required and quite possibly no model in the loop at all</td><td>Direct integration.</td></tr>
+</tbody>
+</table>
+<p>Paying for a discovery protocol that nothing will ever discover through is cost and latency with nothing on the other side of the ledger.</p>
+<p>MCP is not a “better API”. It is a protocol with hosts, clients, servers and primitives.<a class="fnref" id="fnref15-8" href="#fn15-8"><sup>8</sup></a> Use it when the protocol’s discovery, reuse and host interoperability matter. Use direct API tools when a tightly controlled application boundary is clearer. Use agent-to-agent only when delegation reduces complexity. A chain of agents with unclear ownership is just distributed ambiguity.</p>
+<p>What the protocol defines and what a given surface implements are not the same thing, and conflating them produces designs that quietly do nothing. The specification covers tools, resources and prompts among other primitives. Any particular client, though, implements some subset of them, and a server-side connector integration may carry tool calls alone.</p>
+<p>A design that intends to deliver context through resources, or to expose templates through prompts, therefore needs a client that implements those primitives, not merely a server that offers them. On a tools-only surface such a design does not fail loudly. The primitive is simply never exercised, and the context the architect expected to arrive never does. Confirm what the chosen surface implements before designing on a primitive, and treat the protocol’s full capability list as an upper bound rather than a guarantee.</p>
+<p>The primitives also differ in who drives them, and the distinction is a design constraint rather than trivia:</p>
+<ul>
+<li>Tools are model-controlled, so the model decides when to call them.</li>
+<li>Resources are application-controlled, so the host decides what context to supply.</li>
+<li>Prompts are user-controlled, so a person selects them.</li>
+</ul>
+<p>Two category errors follow. One is exposing read-only context as a tool, which hands the model a decision the application should own. The other is designing a flow in which the model “calls a prompt”, which prompts never permit.</p>
+<p>Tools also evolve, and the two mechanisms version differently. A Claude API tool is a stateless per-request declaration: the caller owns the schema, and a change takes effect on the next request. An MCP tool is session-negotiated: the server owns the definition and announces a change through a <code>list_changed</code> notification, so client and server can deploy independently. Either way, pin dated tool versions in production and treat undated aliases, which resolve to the latest, as a source of silent behavioural change. The category error to avoid is bumping the MCP protocol version for a tool-schema change. Protocol negotiation governs the wire format, not individual tool definitions.</p>
+<p>At the time of writing, some Claude MCP connector surfaces are marked beta or have eligibility constraints. Designs that depend on those surfaces should verify current documentation before committing to an enterprise control posture.<a class="fnref" id="fnref15-9" href="#fn15-9"><sup>9</sup></a></p>
+<h2>MCP Transport Security</h2>
+<p>Having chosen MCP, the next decision is the transport, and it is a security decision before it is a convenience one. The specification defines two standard transports:</p>
+<ul>
+<li>The stdio transport runs the server as a local subprocess with no network listener.</li>
+<li>The Streamable HTTP transport exposes an HTTP endpoint that can be shared across clients and reached remotely.</li>
+</ul>
+<p>Nearly every MCP attack surface belongs to the second. The protocol advises clients to support stdio wherever possible precisely because a transport with no listener cannot be reached by a remote attacker.<a class="fnref" id="fnref15-10" href="#fn15-10"><sup>10</sup></a></p>
+<p>When a remote server is genuinely required, the specification names a set of threats an architect must design against. The countermeasures are not all of equal force, and the difference is itself worth knowing: some are required of a conforming implementation, others are recommended and left to the deployment. In every case, the sound fix addresses the boundary the protocol identifies rather than adding a prompt-level warning.<a class="fnref" id="fnref15-11" href="#fn15-11"><sup>11</sup></a></p>
+<p><strong>Table 10-5. MCP transport threats and countermeasures</strong></p>
+<table>
+<thead>
+<tr><th>Threat</th><th>What goes wrong</th><th>Countermeasure and its force</th></tr>
+</thead>
+<tbody>
+<tr><td>Confused deputy</td><td>A proxy server with a static client ID reuses a third-party consent cookie, so a dynamically registered malicious client obtains authorisation codes without the user’s approval</td><td>Required: the server obtains explicit per-client consent before every downstream authorisation flow.</td></tr>
+<tr><td>Token passthrough</td><td>A server forwards a client’s token unchanged to a downstream API, bypassing that API’s validation and breaking audit trails</td><td>Required: the server acts as a separate OAuth client to each upstream and must not accept a token that was not issued for it, which means validating the audience.</td></tr>
+<tr><td>SSRF</td><td>A malicious server returns internal URLs (cloud-metadata endpoints, loopback services) in OAuth discovery metadata, and the client fetches them</td><td>Recommended, and left to the network environment: enforce HTTPS, block private and link-local IP ranges, validate every redirect hop and use a vetted library rather than hand-rolled IP parsing. Only considering the risk is required.</td></tr>
+<tr><td>Session hijacking</td><td>A predictable or stolen session ID lets an attacker impersonate a user or inject events through a shared queue</td><td>Required: verify every inbound request and never treat a session as authentication. Non-deterministic identifiers are required; binding them to user identity is recommended.</td></tr>
+<tr><td>DNS rebinding</td><td>An attacker-controlled domain re-resolves to localhost to reach a local server</td><td>From the transports specification rather than this list: validate the <code>Origin</code> header on every connection and bind local servers to <code>127.0.0.1</code> rather than <code>0.0.0.0</code>.</td></tr>
+<tr><td>Malicious authorisation URL scheme</td><td>A crafted authorisation URL uses a non-HTTP scheme such as <code>javascript:</code> or <code>data:</code> that executes in the client, stealing a token or reaching the host</td><td>Required: allowlist permitted URL schemes, reject <code>javascript:</code> and <code>data:</code>, and never open an authorisation URL through a shell.</td></tr>
+</tbody>
+</table>
+<p>Two principles carry most of the weight. First, a session is state continuity, not authentication. Every request must present a token validated independently of the session ID, and a session identifier alone never grants access.</p>
+<p>Second, a token is bound to an audience. An MCP server that needs to call an upstream service establishes its own OAuth relationship and obtains a distinct token, rather than passing the client’s token through. The specification does not tolerate token passthrough as a shortcut; it is explicitly forbidden.</p>
+<p>Where a design leans on remote Streamable HTTP, accept the full cost of that choice (origin validation, OAuth 2.1, crypto-random sessions, SSRF defences and consent gating) or fall back to stdio.</p>
+<p>Falling back is not the same as eliminating risk. Stdio removes the network surface but substitutes a local one. The server runs as a subprocess with the client’s own privileges, and therefore with its reach into the filesystem, keys and credentials. Its configuration can also specify the command that starts it. That surface is smaller and locally contained, not absent, so it earns explicit consent to the exact command and a sandbox around what the server may touch.</p>
+<h2>Authentication and Authorisation</h2>
+<p>Authentication answers who is calling. Authorisation answers what that caller may do. Integration designs often fail by mixing those concerns, or by giving the model a credential that has more privilege than the user, task or workflow permits.</p>
+<p>Trace the trust boundary for every integration:</p>
+<ul>
+<li>A direct API tool executed by your application has different risk from a remote MCP server called through the MCP connector.</li>
+<li>A CLI automation run in Claude Code has different risk from a server-side web-search tool.</li>
+<li>A tool that reads public documentation has different risk from a tool that changes customer billing state.</li>
+</ul>
+<figure><img src="images/ch10-integration-fig-1.png" alt="A left-to-right flow. The user reaches the application across a boundary where authentication establishes role and tenant. The application reaches the Claude API using short-lived credentials. From the API the path branches to a client-side tool in your environment, where the call is validated and permissions enforced, and to a remote MCP server, where scope checks run on every call. Both branches converge on a downstream system, each using least-privilege credentials."/><figcaption>Figure 5. Trust boundaries from user to downstream system</figcaption></figure>
+<p><strong>Table 10-6. Trust boundaries and their controls</strong></p>
+<table>
+<thead>
+<tr><th>Boundary</th><th>Key control</th></tr>
+</thead>
+<tbody>
+<tr><td>User to application</td><td>Authenticate user, determine role and tenant.</td></tr>
+<tr><td>Application to Claude API</td><td>Prefer federated short-lived credentials to static keys; separate workspaces where retention or compliance requires it.</td></tr>
+<tr><td>Claude to client-side tool</td><td>Validate tool call, enforce user permissions, execute in your trusted environment.</td></tr>
+<tr><td>Claude to remote MCP server</td><td>Enforce scope checks on the server for every tool call, scope the OAuth token to those operations, secure the server and confirm data-retention eligibility.</td></tr>
+<tr><td>Tool to downstream system</td><td>Use least-privilege credentials and audit all side effects.</td></tr>
+</tbody>
+</table>
+<p>The model should not be responsible for remembering who is allowed to do what. It can decide that a tool would be useful, but the application must decide whether the call is authorised. This is especially important for multi-tenant systems. If the user’s tenant identifier is merely included in the prompt, a prompt-injection attack or tool-description ambiguity can bypass intent. The downstream query must enforce tenant isolation.</p>
+<p>Choose tenant isolation against the threat model and required evidence. Metadata filters, namespaces and separate indexes provide different logical boundaries whose strength depends on the implementation and access controls. A separate index does not itself prove physical isolation. If dedicated infrastructure is required, verify the underlying deployment and contractual boundary rather than inferring it from an index name.</p>
+<p>The strongest form of the application-to-API boundary holds no long-lived key at all. Where the workload runs on infrastructure with an ambient identity (a Kubernetes service account, a cloud instance role, a CI job’s OIDC token), exchange that identity for a short-lived credential rather than storing a static key in a secret.</p>
+<p>Two details bite in practice:</p>
+<ul>
+<li>A leftover <code>ANTHROPIC_API_KEY</code> in the environment silently shadows the federated path. A migration that appears to have had no effect — unexpected billing, the wrong workspace, mis-attributed audit records — usually has one still set.</li>
+<li>API keys cannot be minted through the Admin API, a deliberate boundary. Any design that proposes automating key creation that way is unbuildable.</li>
+</ul>
+<p>For MCP integrations, the same least-privilege discipline applies to tokens and tool exposure. Scope OAuth tokens to the operations the agent needs, and enforce those scopes on the server, which must check authority on every tool call. Restricting the tool list the agent can see is a useful second layer, but it is not the boundary. It governs what the model can choose, not what the server will accept, and a caller holding a valid token can invoke a hidden tool directly. Treat remote endpoints as production services that need TLS, authentication, monitoring and rotation.<a class="fnref" id="fnref15-12" href="#fn15-12"><sup>12</sup></a></p>
+<p>MCP roots communicate intended filesystem scope; they are not an operating-system sandbox. Validate paths in the server and constrain the process through filesystem permissions or sandboxing. A client cannot inspect every internal file operation of an independently operated server, so assess that server’s enforcement boundary before trusting it.<a class="fnref" id="fnref15-13" href="#fn15-13"><sup>13</sup></a></p>
+<p>Suppose an agent only occasionally needs an operation outside its normal scope. The answer is not to widen the token from the start but to escalate on demand. Issue a minimal initial scope set. When a tool call needs more, have the server return an insufficient-scope challenge that triggers a step-up authorisation for exactly those additional scopes, with a cap on elevation retries so a loop cannot grind against a permission it will never be granted. That keeps the default token narrow, confines the broad scope to the moment it is used and enforces the boundary on the server where it belongs, rather than in the breadth of a long-lived credential.</p>
+<p>Compliance eligibility belongs in the same trust analysis. A first-party HIPAA-enabled organisation rejects documented non-eligible features, but some client-side tools are accepted without being covered. Verify the actual arrangement and downstream services; an accepted request is not proof of coverage. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-compliance-governance">Chapter 14</a> owns the full applicability and evidence model.</p>
+<p>Under zero data retention, nothing blocks the request. Using an ineligible feature is a choice to step outside the arrangement for that data, and the feature’s own retention policy then applies. That second failure produces no error and no signal, so it cannot be caught downstream. The control is a check before the request is sent, not error handling after it. Verify each surface rather than assuming every Claude feature inherits the same retention posture.<a class="fnref" id="fnref15-14" href="#fn15-14"><sup>14</sup></a></p>
+<h2>RAG Pipeline Design</h2>
+<p>Retrieval is the largest single subject in this chapter, and it runs across the five sections that follow: the pipeline itself, keeping its index current, matching the strategy to the data and the query, measuring which layer failed, and loading only what the task needs.</p>
+<p>Retrieval-augmented generation is a system, not a feature flag. A production RAG pipeline has at least six stages: ingest, chunk, embed, index, retrieve, then inject the retrieved evidence into Claude’s prompt in a form the model can use. Each stage can be the cause of a wrong answer. Retrieval is therefore four decisions rather than one, and the next four sections take them in order: what the pipeline is made of, how it stays current, how a query reaches the right chunks and how its quality is proved.</p>
+<p><strong>Table 10-7. RAG pipeline stages</strong></p>
+<table>
+<thead>
+<tr><th>Stage</th><th>Design choice</th><th>Failure if wrong</th></tr>
+</thead>
+<tbody>
+<tr><td>Ingestion</td><td>Source selection, freshness, permissions, document parsing</td><td>Missing or stale evidence.</td></tr>
+<tr><td>Chunking</td><td>Size, overlap, boundaries, metadata</td><td>Relevant facts split apart or buried in oversized chunks.</td></tr>
+<tr><td>Embedding</td><td>Provider, model, dimensions, query/document settings</td><td>Semantically relevant material not found.</td></tr>
+<tr><td>Indexing</td><td>Dense, sparse, hybrid, filters, metadata strategy</td><td>Wrong candidate set or poor tenant/security isolation.</td></tr>
+<tr><td>Retrieval</td><td>Top-k, reranking, multi-query, multi-hop</td><td>Low recall or low precision.</td></tr>
+<tr><td>Injection</td><td>Source labelling, citation requirements, answer constraints</td><td>Claude blends retrieved evidence with unsupported knowledge.</td></tr>
+</tbody>
+</table>
+<p>Chunking should follow the shape of the data:</p>
+<ul>
+<li>Policy manuals often work well with section-aware chunks and headings preserved as metadata.</li>
+<li>Legal contracts need clause boundaries and surrounding definitions.</li>
+<li>Support tickets may need conversation-level grouping with individual-message metadata.</li>
+<li>Code repositories need symbols, file paths, dependencies and sometimes chunking by function or class.</li>
+</ul>
+<p>A single fixed token size across all corpora is a weak answer unless the data is genuinely uniform.</p>
+<p>Embedding choices also follow the corpus. Anthropic’s embeddings guidance points developers to Voyage AI models, including general, domain-specific, contextualised, multimodal and reranking models.<a class="fnref" id="fnref15-15" href="#fn15-15"><sup>15</sup></a> The Professional point is not to memorise every model name. It is to select retrieval machinery that matches the source. Code search, financial filings, legal clauses, slides, screenshots and multilingual customer messages are different retrieval problems.</p>
+<p>The injection stage has an API-native grounding mechanism an architect should reach for. The Citations feature attaches retrieved passages to the model as document or search-result content blocks. It returns responses in which each cited claim carries the exact source text and a location pointer.</p>
+<p>The API extracts the cited text rather than generating it, so the pointers are guaranteed valid rather than potentially hallucinated. The extracted text also does not count against output tokens, nor against input tokens when the blocks are passed back on later turns. This is strictly better than prompting the model to quote its sources, which spends output tokens on quotations that may be misattributed. One constraint shapes the design: citations and structured JSON output cannot be enabled on the same request, so a system that needs both must generate with citations and restructure in a second pass.<a class="fnref" id="fnref15-16" href="#fn15-16"><sup>16</sup></a></p>
+<h2>Keeping the Index Current</h2>
+<p>The second decision is how a corpus that changes stays trustworthy after it has been built. Ingestion and indexing carry a failure mode that the stage table names only as “stale evidence”. It deserves its own treatment, because it is the one that survives every other fix.</p>
+<p>A corpus that is refreshed on a schedule (a nightly documentation build, say) will at some point contain a policy, a procedure or an API reference that has been replaced. If the previous version’s vectors are still in the index, retrieval will happily return them, because they are semantically excellent matches for the question. The model then answers correctly from evidence that is no longer true. Nothing in the generation stage can detect that, because the retrieved chunk looks exactly like a good chunk.</p>
+<p>The fix is versioning, and it lives in three places.</p>
+<ul>
+<li>Version metadata in the index. Every chunk carries the source document’s version or revision identifier, its effective and superseded timestamps and the version of the embedding model used to index it. Without those fields there is nothing for a filter to act on, and no way to tell an outdated vector from a current one.</li>
+<li>Retrieval filtering that excludes superseded versions. Metadata filters are already the mechanism for tenant isolation and document type; freshness is the same mechanism applied to a different field. The retriever returns only chunks whose version is current, so superseded content cannot reach the candidate set at all: it does not merely rank lower.</li>
+<li>An automated re-indexing pipeline that validates itself. A refresh is not complete when the job exits zero. Event-driven re-embedding on source change is preferable to a periodic full rebuild, with content hashing to skip chunks that have not changed and idempotent upserts so queries never see a gap. Whatever the trigger, the pipeline must then check its own work on four counts:
+
+
+<ul>
+<li><strong>Completeness.</strong> Every source document present after the refresh has corresponding vectors.</li>
+<li><strong>No orphans.</strong> No vectors remain for documents that were removed or replaced.</li>
+<li><strong>Embedding consistency.</strong> Every chunk was embedded with the currently deployed embedding model rather than a mix of versions. A mismatch between the indexed model version and the deployed one silently miscalibrates similarity across the whole corpus.</li>
+<li><strong>Probe queries.</strong> Queries with known-correct answers still return them.</li>
+</ul></li>
+</ul>
+<p>Two tempting non-fixes are worth recognising, because both leave the defect untouched. Enlarging the context window and retrieving more chunks only retrieves more of the same superseded content. The stale document is still in the index and still a strong semantic match, and now it occupies more of the prompt.</p>
+<p>Periodic manual spot-checks are the right instinct pointed at the wrong layer. A human sampling a handful of answers each week is both too slow and too sparse to catch a defect introduced by a nightly refresh. The corresponding automated control (retrieval evaluation against a held-out set with known-correct answers, run as part of the refresh) catches it on the run that introduces it.</p>
+<h2>Retrieval Strategy by Data and Query</h2>
+<p>With the index built and current, the third decision is how a query reaches the right chunks inside it. Dense retrieval finds semantic similarity. Sparse retrieval finds lexical matches. Hybrid retrieval combines them. Most production systems should start by considering hybrid retrieval, because real queries mix meanings and exact tokens.</p>
+<p>Before choosing how to retrieve, decide whether to retrieve at all. A lightweight router can classify each query into a direct answer, a single lookup or full retrieval before the pipeline runs. Retrieving on every query is a real anti-pattern rather than a safe default. It spends latency and tokens, and off-topic chunks injected into an answer that did not need them actively degrade it. The mirror mistake is switching retrieval off to save latency and starving the answers that genuinely needed evidence.</p>
+<p>The query itself may also need work before it is embedded. In a multi-turn conversation, resolve anaphora first. A follow-up such as “what about its refund window?” embeds poorly until “its” is bound to the product named earlier. Rewriting every query unconditionally is the opposite error, adding a model call where a plain lookup would serve.</p>
+<p>Four layers do most of the work, and each answers a different defect.</p>
+<ul>
+<li><strong>Contextualised chunk embeddings</strong> help when chunks lose meaning outside their parent document. A model that embeds each chunk together with its surrounding document context recovers the sense that a fixed-window split would have discarded.</li>
+<li><strong>Rerankers</strong> help when initial retrieval has high recall but low precision.</li>
+<li><strong>Hybrid retrieval</strong> helps when exact terms, product codes, account IDs or legal phrases matter alongside semantic similarity.</li>
+<li><strong>Metadata filters</strong> help enforce scope, freshness, tenant boundaries and document type.</li>
+</ul>
+<p>These layers compound. Anthropic’s contextual-retrieval research reports retrieval failures falling by roughly a third from contextualised embeddings alone, about a half once contextualised sparse retrieval is added and about two-thirds once a reranker is applied on top.<a class="fnref" id="fnref15-17" href="#fn15-17"><sup>17</sup></a> None of it can be recovered downstream. Where the retrieval stage failed to produce the right evidence, the fix belongs in these layers rather than in the final answer prompt.</p>
+<p>Combining dense and sparse candidate lists is its own design step, because their scores are on incomparable scales: cosine similarity sits in a narrow band while lexical scores are unbounded. Adding raw scores lets the unbounded one dominate regardless of relevance. Reciprocal rank fusion sidesteps the problem by merging on rank position rather than score. It needs no normalisation and is robust across corpora with its standard constant.</p>
+<p>The more important architectural point is that when the pipeline already includes a reranker, elaborate score calibration is wasted effort. The recommended shape is to union a wide candidate set from both retrievers, deduplicate and let the reranker do the relevance scoring, narrowing a broad initial set down to the handful of chunks that reach the model. Retrieving too few candidates before reranking starves the reranker. The fusion is meant to feed recall, and the reranker to supply precision.</p>
+<p>Two sizing rules follow from that division of labour. First, reranker scores are relative to the query, so select the survivors by rank rather than by a fixed score threshold that would mean different things for different queries. Second, budget the context that finally reaches the model by tokens rather than by a fixed top-k. Chunk sizes vary widely, and a top-k of ten can mean anything from a paragraph to several pages.</p>
+<p><strong>Table 10-8. Retrieval strategy by data and query</strong></p>
+<table>
+<thead>
+<tr><th>Data or query pattern</th><th>Better retrieval strategy</th></tr>
+</thead>
+<tbody>
+<tr><td>Natural-language policy questions over clean prose</td><td>Dense or hybrid retrieval, often with section metadata.</td></tr>
+<tr><td>Product SKUs, error codes, account IDs and exact legal terms</td><td>Sparse or hybrid retrieval with exact-match support.</td></tr>
+<tr><td>Messy knowledge-base articles with ambiguous chunks</td><td>Contextualised embeddings and reranking.</td></tr>
+<tr><td>Large codebase questions</td><td>Code-optimised embeddings, symbol-aware chunking and path metadata.</td></tr>
+<tr><td>Multi-hop questions</td><td>Iterative retrieval where one answer supplies the next query.</td></tr>
+<tr><td>Small stable corpus that comfortably fits in context</td><td>Consider full-context injection with prompt caching instead of RAG.</td></tr>
+<tr><td>Regulated corpus with strict access control</td><td>Retrieval filters and authorisation before context injection.</td></tr>
+</tbody>
+</table>
+<p>The last two rows are easy to miss. RAG is not always necessary. If a small corpus can fit in context and the same prefix is reused, monolithic context plus caching may be simpler and more reliable. Conversely, if the corpus is access-controlled, retrieval is not only an accuracy mechanism. It is part of the security boundary. The index must not return documents the user cannot see.</p>
+<h2>Measuring and Diagnosing Retrieval Quality</h2>
+<p>The fourth decision is evidential: whether the pipeline works, and which half of it failed when it does not. A RAG pipeline that is not measured will be tuned by guesswork, and the discipline is measuring the right thing at the right layer. End-to-end answer correctness is the wrong single metric because it conflates the two failure layers. A wrong answer could come from bad retrieval or from bad generation, and the two demand opposite fixes. Evaluate retrieval and generation separately.</p>
+<p>For retrieval, the standard measures are precision at k, the fraction of the top-k chunks that are relevant, and recall at k, the fraction of all relevant chunks that appear in the top-k. Recall is usually the one to optimise first: a chunk that never reaches the model cannot be reranked or cited, and a missing fact causes hallucination by omission. High precision with low recall means the retriever is conservative and quietly dropping evidence.</p>
+<p>Build the retrieval evaluation set to mirror the real query distribution: short lookups, conversational questions, multi-hop reasoning and deliberately unanswerable queries that test whether the system refuses rather than fabricates. Hold it out from the data used to tune chunking and embeddings, or the metrics merely measure overfitting.</p>
+<p>For generation, the Citations feature doubles as a deterministic faithfulness instrument. Every grounded claim carries an extracted source pointer, so the fraction of claims that are cited is a citation-coverage ratio that needs no second model call. A low ratio flags claims the model could not ground in the provided context.</p>
+<p>Where a subtler judgement is needed (a claim that is technically grounded but misleadingly paraphrased), layer an LLM judge and use a different, stronger model than the generator, since a model grading its own output is biased towards it. Citation coverage confirms grounding in the supplied documents, not that the documents are themselves correct; source quality remains a separate concern.</p>
+<p>Troubleshooting should start at the stage where the evidence disappears. Every RAG failure resolves to one of those two layers, and they must be separated before anything is changed. A retrieval failure delivers the wrong or missing context, while a generation failure misuses context that was correct.</p>
+<p>The decisive test is a counterfactual. Log the retrieved chunks before they enter the model. If removing the relevant chunks leaves the answer unchanged, the model was relying on parametric knowledge rather than the context: a generation fault no reranking will fix.</p>
+<p>From there the fix follows the layer.</p>
+<p><strong>Table 10-9. Diagnosing RAG failures by layer</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Failing layer</th><th>Fix</th></tr>
+</thead>
+<tbody>
+<tr><td>The right chunk was never retrieved</td><td>Retrieval</td><td>Chunking, indexing, filters and query construction. Changing the answer prompt is a late-layer fix for an early-layer fault.</td></tr>
+<tr><td>The right chunks are retrieved but Claude ignores them</td><td>Generation</td><td>Strengthen the injection format, source labels, citation requirements and answer constraints, and instruct the model to answer only from the provided documents.</td></tr>
+<tr><td>Retrieved chunks look current but have been superseded</td><td>Index freshness</td><td>Version metadata and retrieval filtering, not model quality.</td></tr>
+<tr><td>The index returns another tenant’s document</td><td>Authorisation</td><td>Retrieval filters and access control before context injection.</td></tr>
+<tr><td>Every query degrades at once</td><td>Embedding configuration</td><td>Query text and document text are being embedded without distinction, which misaligns the vector space.</td></tr>
+</tbody>
+</table>
+<p>That last row is a quiet but common cause. Check it early, because it presents as a general quality problem rather than as a retrieval fault.</p>
+<p>Retrieval also fails at runtime, not only in design, and the response should degrade by quality rather than flipping between up and down. When the vector store is slow or unreachable, an ordered ladder trades quality for availability:</p>
+<ol>
+<li>Fall back to a cached result.</li>
+<li>Then fall back to a keyword search.</li>
+<li>Then fall back to the model’s own knowledge, with a clear caveat.</li>
+<li>Finally, give a structured refusal rather than a confident guess.</li>
+</ol>
+<p>Two anti-patterns recur: treating retrieval as binary health when it is really a gradient, and serving the degraded result silently, without telling the user the answer now rests on weaker evidence. Circuit-breaker thresholds borrowed from ordinary services also misfire here, because a rate-limit response under load is normal rather than a fault signal.</p>
+<h2>Progressive Discovery</h2>
+<p>Progressive discovery means keeping most capability and context outside the prompt until the agent needs it. Monolithic context means loading the relevant material upfront. Neither is universally correct. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> shows the mechanism at tool level, where a description tells the model when to reach for a capability. The Professional question is which of an organisation’s capabilities should be reachable at all before the agent asks.</p>
+<p>Monolithic context is attractive when the corpus is small, stable, reused across many requests and every task needs most of it. It gives the model immediate access and can work well with prompt caching. It is weak when the corpus is large, access-controlled, frequently changing or mostly irrelevant to each query.</p>
+<p>Progressive discovery is attractive when the corpus is large, tools are numerous or the task unfolds through search. It reduces upfront context and can improve focus. It is weak when retrieval is unreliable, latency is critical or missing a required fact is expensive.</p>
+<p>The strongest production designs are often hybrid:</p>
+<ul>
+<li>Keep a compact stable brief in the prompt: role, policy hierarchy, safety rules, known constraints and available discovery tools.</li>
+<li>Retrieve documents, tools or resources as the task requires them.</li>
+<li>Cache stable prefixes.</li>
+<li>Evaluate retrieval quality.</li>
+<li>Log what was discovered and why.</li>
+</ul>
+<p><strong>Table 10-10. Progressive discovery versus monolithic context</strong></p>
+<table>
+<thead>
+<tr><th>Scenario</th><th>Better context strategy</th></tr>
+</thead>
+<tbody>
+<tr><td>Small policy pack used in every support answer</td><td>Monolithic prefix with caching.</td></tr>
+<tr><td>Large knowledge base with varied questions</td><td>Progressive retrieval.</td></tr>
+<tr><td>Many rarely used tools</td><td>Deferred tool loading or tool search.</td></tr>
+<tr><td>Compliance review where missing a policy is costly</td><td>Hybrid: preload critical rules, retrieve supporting evidence.</td></tr>
+<tr><td>Long-running research workflow</td><td>Progressive discovery plus notes, compaction and specialist subagents.</td></tr>
+</tbody>
+</table>
+<p>This topic is fundamentally a trade-off. If a scenario says the model is slow and expensive because it receives every document and every tool on every request, progressive discovery is the natural fix. If the scenario says retrieval misses essential common policy text on nearly every turn, preload the stable core and retrieve the rest. Do not answer with a slogan. Answer with the constraint.</p>
+<h2>Accuracy, Latency and Cost</h2>
+<p>Every integration decision moves at least one of these three numbers:</p>
+<ul>
+<li>More context may improve recall but increase cost and latency.</li>
+<li>A stronger model may improve difficult reasoning but reduce throughput.</li>
+<li>Reranking may improve retrieval precision but add another model call.</li>
+<li>Prompt caching may reduce repeated prefix cost, but it requires stable prefix design and does not free context capacity.</li>
+</ul>
+<p>The right answer depends on the bottleneck.</p>
+<p><strong>Table 10-11. Accuracy, latency and cost levers by bottleneck</strong></p>
+<table>
+<thead>
+<tr><th>Bottleneck</th><th>Useful levers</th><th>Watch for</th></tr>
+</thead>
+<tbody>
+<tr><td>Accuracy below target</td><td>Better model, better prompt, examples, RAG, reranking, stricter tools, evaluation data</td><td>Do not improve average score while leaving critical categories broken.</td></tr>
+<tr><td>Latency too high</td><td>Faster model, parallel tool calls, smaller context, streaming, prefetching, caching, fewer retrieval hops</td><td>Do not sacrifice required judgement on high-risk steps.</td></tr>
+<tr><td>Cost too high</td><td>Model routing, prompt caching, Batch API, smaller retrieved context, tool reduction, cheaper first-pass classifiers</td><td>Do not optimise token cost while increasing manual rework.</td></tr>
+<tr><td>Rate limits hit</td><td>Queueing, batching, backoff, cache-aware design, capacity monitoring</td><td>Do not hide capacity failures behind retries with no alerting.</td></tr>
+</tbody>
+</table>
+<p>Optimise per completed case, not per model call. A cheap model that fails often, triggers retries or creates manual remediation may cost more than a stronger model used selectively. A RAG pipeline that retrieves too much may look accurate during manual testing but become too expensive at scale. A fast response that requires a human to fix every third answer is not a fast system.</p>
+<p>The workload, rather than a general preference, decides which lever applies. For interactive flows, latency matters because the user is waiting. For offline evaluation or document migration, the Batch API may matter more than immediacy. For repeated conversations with a large stable system prompt, prompt caching can be the decisive cost lever. For one-off tiny prompts, caching overhead and minimum thresholds may make it irrelevant.<a class="fnref" id="fnref15-18" href="#fn15-18"><sup>18</sup></a></p>
+<p>The Batch API is the canonical lever for large latency-tolerant workloads. It charges half the standard token price on both input and output, and that discount stacks with prompt caching, so a well-cached batch evaluation can undercut naive real-time processing by well over half. Its rate limits are separate from the real-time per-model limits, so batch and interactive traffic do not compete for the same budget. Avoiding batch to “protect” real-time capacity solves a problem that does not exist.</p>
+<p>The constraints matter as much as the discount. Batch requests are stateless and cannot participate in a tool-use loop, so batch is the wrong home for agentic work. Streaming is unavailable, most batches finish within an hour but may take up to a day, and errored or expired requests are not billed. Because a batch can outlive a five-minute cache entry, shared context should use the longer cache duration so sibling requests still hit the cache.<a class="fnref" id="fnref15-19" href="#fn15-19"><sup>19</sup></a></p>
+<p>One constraint rules the Batch API out of certain workloads altogether. Processing a request asynchronously means storing the job, so batch is eligible for neither zero data retention nor HIPAA readiness, and the stored job carries its own retention period. A regulated workload that would otherwise be an ideal batch candidate, precisely because it is large and latency-tolerant, may not use it.<a class="fnref" id="fnref15-20" href="#fn15-20"><sup>20</sup></a></p>
+<p>Rate limits are three independent budgets, not one: requests per minute, input tokens per minute and output tokens per minute. Breaching any one returns a 429 while the other two still have headroom.</p>
+<p>Two facts change how caching and output sizing look against those budgets. First, cache reads do not count against the input-token budget on current models. A high hit rate is therefore a throughput multiplier as well as a cost saver, raising the request volume a given limit will sustain. Second, <code>max_tokens</code> does not consume the output budget in advance. It is billed as tokens are generated, so a generous ceiling carries no rate-limit penalty. A sharp traffic ramp can still trip a 429 below the stated ceiling, because acceleration limits smooth sudden increases.</p>
+<p>Two error codes must stay distinct under load. A transient 429 rate limit calls for waiting the supplied <code>retry-after</code> interval. A 429 caused by exhausted spend capacity needs access to resume rather than repeated attempts. Inspect the error details before selecting recovery. A 529 indicates temporary platform overload, handled with bounded backoff, jitter and appropriate circuit breaking.<a class="fnref" id="fnref15-21" href="#fn15-21"><sup>21</sup></a> And because adjacent model versions in a family share one limit bucket, failing over between them buys no capacity relief at all. A failover chain that exists for capacity must cross model-group boundaries.</p>
+<p>One further token lever is structural rather than a matter of prompt size. When tools are invoked from code running in the execution sandbox rather than through model round-trips, their results never enter the context window; only the code’s final output does. On a workflow that makes many large-result tool calls, this cuts input tokens substantially. It is not a universal win, though. On a short sequential workflow of single calls it slightly increases cost, and it is unavailable for MCP-connector tools and outside a zero-data-retention arrangement. Reach for it where the tool traffic is heavy and repetitive, not by default.</p>
+<h2>Worked Example: Latency Budget for a Reranking Stage</h2>
+<p>Readers most often reason about latency qualitatively when it should be reasoned about arithmetically. An optional stage either fits in the headroom or it does not, and the calculation is short enough to do in a question.</p>
+<p>Take a support assistant with a contractual response-time SLA of three seconds at the ninety-fifth percentile. Current measured p95, end to end, is 2,750 ms, so the headroom is 250 ms. The proposal is to add a reranking stage over roughly a hundred candidates to lift retrieval precision. A full-strength cross-encoder reranker over that many candidates costs on the order of 100 to 300 ms. The lighter variant is roughly half that, on the order of 50 to 150 ms.<a class="fnref" id="fnref15-22" href="#fn15-22"><sup>22</sup></a></p>
+<p>The decision follows from the headroom, not from the accuracy gain. The full reranker’s upper bound of 300 ms exceeds 250 ms, so adopting it at that candidate count would breach the SLA on the tail: the exact percentile the contract is written against. The lighter variant’s upper bound of 150 ms fits, leaving 100 ms of margin. So the answer is the lighter reranker, or the full one with the candidate count cut, since reranking cost scales with the number of candidates and halving them roughly halves the latency.</p>
+<p>What makes this an architectural answer rather than a preference is that it is decided on a measured percentile against a stated commitment. Three habits generalise from it:</p>
+<ul>
+<li>Budget against the percentile the SLA names rather than the mean, since tail latency is what breaches contracts.</li>
+<li>Use the stage’s upper bound rather than its typical figure, because the budget must hold on a bad day.</li>
+<li>Keep the whole retrieval path (embedding, search, fusion, reranking) inside a stated sub-budget for interactive workloads, so that generation, which is far more variable, still has room.</li>
+</ul>
+<p>If no configuration of the optional stage fits, the honest outcomes are to drop it or to renegotiate the SLA, not to adopt it and hope.</p>
+<h2>Observability at Scale</h2>
+<p>A demo can be debugged by reading a transcript. A production system needs observability. A demo’s habit (keep the whole transcript and read it later) does not survive contact with tens of thousands of agent sessions a day.</p>
+<p>Capturing every prompt, every response and every tool payload in full is expensive in storage and egress. It forces a redaction pipeline over the most sensitive data you hold, and it buries the failing session in an ocean of successful ones. It makes failures harder to find, not easier. Volume is not visibility.</p>
+<p>Production observability at that scale is two tiers, and an architect should be able to say which tier a given signal belongs to.</p>
+<p>The always-on tier is structured and cheap, and it runs on every session without exception. It carries a correlation identifier (a trace identifier propagated through query processing, retrieval, reranking and generation, stored alongside the Claude API <code>request-id</code>) so that any single session can be reconstructed across components after the fact.</p>
+<p>A correlation identifier gathers a session’s pieces, but it does not say which piece spent the time. That comes from structuring the trace as nested <strong>spans</strong>, one per unit of work, each carrying its own duration and attributes and naming the span that owns it. Latency and cost then attribute to the span that incurred them rather than to the session as a whole. That is what turns “this session was slow” into “the retrieval inside the third tool call was slow”.</p>
+<p>A subagent’s work appears as a child span beneath the tool call that spawned it, so a deeply nested multi-agent run stays legible rather than collapsing into one opaque duration. Claude Code exports that hierarchy over OTLP to any standard collector, with tracing marked beta at the time of writing.<a class="fnref" id="fnref15-23" href="#fn15-23"><sup>23</sup></a></p>
+<p>Alongside it sit structured fields and aggregate metrics rather than free text: request identifiers, model, prompt version, tool set, routing decision, token usage, cache reads and writes, latency, stop reason, the sequence of tool calls, validation outcomes, refusals, escalations and the user-visible outcome. These are bounded in size, safe to retain and aggregate into the distributions and rates that alerting actually fires on.</p>
+<p>The expensive tier is full-payload capture: complete prompts, complete responses and raw tool inputs and results. This is what you capture selectively rather than log by default, and two triggers earn it.</p>
+<ul>
+<li><strong>Sampling.</strong> A small proportion of ordinary sessions retained to keep a representative baseline of what healthy traffic looks like.</li>
+<li><strong>Error-triggered capture.</strong> The more valuable of the two. A validation failure, a refusal, an escalation, an unexpected <code>max_tokens</code> stop mid-loop, a retrieval miss or a cost or loop-length threshold breach.</li>
+</ul>
+<p>A failing session is the one worth keeping in full, and error-triggered capture keeps exactly those.</p>
+<p>That split is also what makes the compliance position tractable. Raw prompt logging in a regulated environment is a data-classification problem before it is a storage problem. Confining full content to a sampled and error-triggered subset shrinks the surface that redaction and retention policy must cover.</p>
+<p>Whichever tier a signal sits in, design it for the questions an operator will actually ask:</p>
+<p><strong>Table 10-12. Observability signals by operational question</strong></p>
+<table>
+<thead>
+<tr><th>Operational question</th><th>Signal to capture</th></tr>
+</thead>
+<tbody>
+<tr><td>Why did costs increase this week?</td><td>Model mix, token usage, cache hit rate, tool-result size, retrieval volume.</td></tr>
+<tr><td>Why are users waiting longer?</td><td>Model latency, tool latency, retrieval latency, retries, queueing, rate-limit events.</td></tr>
+<tr><td>Why did this answer cite the wrong source?</td><td>Retrieved candidates, reranker scores, injected context, answer citations.</td></tr>
+<tr><td>Why did the agent loop too long?</td><td>Stop reasons, tool-call sequence, repeated tool inputs, termination condition.</td></tr>
+<tr><td>Which categories are unsafe to automate?</td><td>Evaluation failures, human overrides, escalations, policy violations.</td></tr>
+</tbody>
+</table>
+<p>Do not stop at API-level telemetry:</p>
+<ul>
+<li>Agentic systems need loop-level traces.</li>
+<li>RAG systems need retrieval traces.</li>
+<li>Tool-using systems need tool-selection metrics.</li>
+<li>Safety-sensitive systems need audit events and review outcomes.</li>
+<li>Cost-sensitive systems need usage broken down by route, customer, feature, prompt version and model.</li>
+</ul>
+<p>The anti-pattern is to rely on arbitrary iteration caps as the main safety mechanism. A cap can stop a runaway loop, but it does not explain why the loop ran away or guarantee that the task completed. Correct observability records the loop’s semantic state: tool call, result, stop reason, retry reason, validation result and escalation decision.<a class="fnref" id="fnref15-24" href="#fn15-24"><sup>24</sup></a></p>
+<p>One source of telemetry does not belong in this pipeline: MCP’s own protocol logging. It has no persistence, and log messages from a connector-mediated server are silently discarded. Anything worth keeping from a server therefore has to be captured through the application’s own trace rather than the protocol’s.</p>
+<p>Telemetry records what went wrong; recovery decides what happens next. Recovery rests on two retry layers that are easy to conflate. Below the agentic loop, the SDK retries transient HTTP failures such as rate limits and overloads with backoff. Inside the loop, a tool failure returned to the model as a <code>tool_result</code> with <code>is_error</code> set is the model’s own signal to adapt.</p>
+<p>Raising the first does nothing for the second. A tool that keeps failing needs a better error message, not more HTTP retries. The quality of that message decides whether the agent recovers, since “rate limit exceeded, retry after 60 seconds” is actionable where a bare “failed” is not. On a parallel tool-use turn, every tool call must come back with a matching result block, or the whole request is rejected.</p>
+<h2>Exam Judgement</h2>
+<p>Integration diagnosis should locate and repair the failing boundary; prompt advice cannot replace missing authorisation or source evidence.</p>
+<p>When choosing among answers, ask:</p>
+<ol>
+<li>Is the model being given unnecessary capability?</li>
+<li>Is the user or workflow authority enforced outside the prompt?</li>
+<li>Is the right evidence entering context?</li>
+<li>Is the retrieval strategy matched to the data shape and query?</li>
+<li>Is the system measuring accuracy, latency, cost and safety where failures occur?</li>
+<li>Is the chosen protocol simpler and safer than the alternatives?</li>
+</ol>
+<p>Match each failure to its repair:</p>
+<ul>
+<li>If a tool is overpowered, constrain the tool.</li>
+<li>If a token is over-scoped, scope the token.</li>
+<li>If retrieval is wrong, fix chunking, indexing, filters, reranking or freshness.</li>
+<li>If the system is too costly, inspect model mix, cache hit rate, context size and retries.</li>
+<li>If a human reviewer is overwhelmed, improve triage and confidence thresholds rather than sending everything to review.</li>
+</ul>
+<p>A handful of named heuristics turn that instinct into recallable judgement:</p>
+<ul>
+<li><em>Constrain, don’t add</em>: remove or gate an over-powered capability rather than instructing around it.</li>
+<li><em>Prompts suggest; systems enforce</em>: a mandatory rule belongs in a deterministic layer, not in wording the model may ignore.</li>
+<li><em>Fix the earliest layer</em>: correct retrieval before the answer prompt, and narrow the tool before adding a dashboard.</li>
+<li><em>Match the fix to the failure type</em>: prompt caching does not fix hallucination, a stronger model does not fix missing evidence, human review does not fix a vague taxonomy and monitoring does not fix an over-permissioned tool, though it may reveal it.</li>
+</ul>
+<p>The most architectural answer often removes something: a tool, a permission, a context block, a retrieval stage or a manual review burden. Adding a more capable model can be correct. Adding a longer prompt can be correct. But only when the failure is actually model capability or prompt ambiguity.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Capability bloat expands ambiguity and authority.</strong> Remove unnecessary tools and permissions before adding compensating instructions. Judge the surface by selection reliability, operational cost and the consequences of an incorrect call, not the number of available integrations.</li>
+<li><strong>Integration mechanisms follow ownership and reuse.</strong> Direct tools suit a controlled application; MCP supplies reusable discovery; CLI suits developer automation; agent-to-agent supports delegated coordination. Verify delivery route, client primitives and operator responsibility; protocol support alone does not prove deployment suitability.</li>
+<li><strong>MCP transport security needs explicit trust boundaries.</strong> Use stdio for suitable local processes and secure remote HTTP connections with origin, audience and destination checks. Prevent token passthrough and confused-deputy behaviour; session identifiers preserve continuity but do not authenticate the caller.</li>
+<li><strong>Authorisation must hold at every consequential boundary.</strong> Authenticate callers, scope credentials and enforce tenant and resource access in application, tool and downstream services. Prefer suitable short-lived credentials and test denials; a model instruction or successful provider authentication does not establish end-user authority.</li>
+<li><strong>RAG quality depends on the whole evidence pipeline.</strong> Inspect ingestion, chunking, embeddings, indexing, retrieval, reranking and context assembly. Locate the stage that loses or distorts the source before changing the generator; fluent output cannot compensate for evidence that never arrived.</li>
+<li><strong>Index freshness requires versioned ingestion.</strong> Carry source versions, exclude superseded chunks and validate completeness and embedding consistency after refresh. More context cannot repair a stale index; incompatible representations can make an apparently populated corpus unreliable to search.</li>
+<li><strong>Retrieval strategy follows data and query shape.</strong> Lexical search preserves exact identifiers, dense retrieval finds semantic matches and hybrid retrieval combines them. Contextualisation and reranking address different weaknesses; retain them only when evaluated evidence gains justify their additional latency and cost.</li>
+<li><strong>Retrieval and generation need separate measurements.</strong> Track precision and recall at k, then assess answer faithfulness and citation coverage. Source pointers make claims inspectable, but a valid pointer alone does not establish that the cited passage supports the answer’s interpretation.</li>
+<li><strong>Progressive discovery is a conditional choice.</strong> Preload a small stable corpus used on most requests; retrieve large, changing or selectively relevant material. A hybrid keeps critical rules available while discovering supporting evidence, trading lower upfront context against retrieval misses and extra latency.</li>
+<li><strong>Performance is measured per completed case.</strong> Include tool calls, retries, human review, cache writes and reads. Batch independent offline work when deadlines permit; request, input-token and output-token limits impose separate capacity constraints, so diagnose the exhausted budget before choosing a remedy.</li>
+<li><strong>Optional stages must fit a measured latency budget.</strong> Screen a reranker or verifier using component estimates, then measure the complete workflow under representative load. Adding percentile estimates does not establish an end-to-end guarantee; preserve a disclosed quality fallback.</li>
+<li><strong>Observability must reconstruct and attribute the work.</strong> Correlation identifiers connect requests to cases, while nested spans attribute tool, retrieval and model costs. Collect quality and safety signals alongside infrastructure metrics; sample sensitive payloads deliberately rather than logging every conversation by default.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> develops the evaluation evidence needed to determine whether the integrated system meets its quality, safety and operating requirements.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A support agent can read tickets, issue refunds, delete accounts and export customer data, but most support staff only need ticket lookup.</strong> What is the most architectural fix?</li>
+<li><strong>A RAG system returns plausible answers, but inspection shows the correct chunks were never retrieved.</strong> Which parts of the pipeline should you examine before changing the final answer prompt?</li>
+<li><strong>A remote MCP integration uses an OAuth token with broad administrative scopes.</strong> What risks does that create, and where should the fix be enforced?</li>
+<li><strong>An internal assistant sends a large stable policy pack on every request and answers many follow-up questions about the same topic.</strong> How would caching and retrieval each help?</li>
+<li><strong>A production agent sometimes loops until an iteration cap stops it.</strong> What observability would distinguish a harmless long task from a broken loop?</li>
+<li><strong>A remote MCP server receives a client’s OAuth token and forwards it unchanged to a downstream billing API.</strong> Why is this forbidden, and what should the server do instead?</li>
+<li><strong>A RAG system’s answer accuracy has dropped.</strong> Retrieval recall at k is unchanged, but citation coverage has fallen sharply. Which layer failed, and what fix follows?</li>
+<li><strong>A team proposes building an MCP server so that their internal billing pipeline can call a single, fixed data-validation function that only that pipeline will ever use.</strong> What question should they ask first, and what does the answer suggest?</li>
+<li><strong>An assistant’s measured p95 is 2,600 ms against a three-second SLA.</strong> A proposed reranking stage costs 100 to 300 ms at the current candidate count. Can it be adopted, and what would you check before committing to it?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn15-1">Anthropic’s tool-use documentation describes how tool definitions are supplied with each request and consumed as part of the model’s context, which is why a large tool set carries a direct cost. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref15-1">↩︎</a></li>
+<li id="fn15-2">Anthropic’s tool-search documentation describes deferring tool definitions until they are needed, so a large catalogue does not occupy context on every request. https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool <a class="back" href="#fnref15-2">↩︎</a></li>
+<li id="fn15-3">Anthropic identifies which operator delivers each Claude platform route and lists feature availability. https://platform.claude.com/docs/en/build-with-claude/overview <a class="back" href="#fnref15-3">↩︎</a></li>
+<li id="fn15-4">Anthropic maintains model-specific Bedrock integration references; use the one for the selected model. https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy <a class="back" href="#fnref15-4">↩︎</a></li>
+<li id="fn15-5">Anthropic documents Google Cloud endpoint and authentication requirements. https://platform.claude.com/docs/en/build-with-claude/claude-on-vertex-ai <a class="back" href="#fnref15-5">↩︎</a></li>
+<li id="fn15-6">Anthropic documents Foundry resource access, including Microsoft Entra ID authentication. https://platform.claude.com/docs/en/build-with-claude/claude-in-microsoft-foundry <a class="back" href="#fnref15-6">↩︎</a></li>
+<li id="fn15-7">Claude Platform on AWS has its own Anthropic-operated workspace and AWS integration. https://platform.claude.com/docs/en/build-with-claude/claude-platform-on-aws <a class="back" href="#fnref15-7">↩︎</a></li>
+<li id="fn15-8">The Model Context Protocol introduction sets out the protocol’s architecture of hosts, clients and servers, and the primitives they exchange. https://modelcontextprotocol.io/docs/getting-started/intro <a class="back" href="#fnref15-8">↩︎</a></li>
+<li id="fn15-9">Anthropic’s MCP connector documentation describes connecting Claude to remote MCP servers, and records which connector surfaces carry beta or eligibility constraints. https://platform.claude.com/docs/en/agents-and-tools/mcp-connector <a class="back" href="#fnref15-9">↩︎</a></li>
+<li id="fn15-10">The Model Context Protocol transports specification defines stdio and Streamable HTTP, and advises clients to support stdio wherever possible. https://modelcontextprotocol.io/specification/2025-11-25/basic/transports <a class="back" href="#fnref15-10">↩︎</a></li>
+<li id="fn15-11">The Model Context Protocol security best-practices specification names the threats a remote server must design against, distinguishing the countermeasures it requires of a conforming implementation from those it recommends. https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices <a class="back" href="#fnref15-11">↩︎</a></li>
+<li id="fn15-12">The same connector documentation sets out the authentication requirements for remote MCP endpoints, including how credentials are supplied and scoped for a server call. https://platform.claude.com/docs/en/agents-and-tools/mcp-connector <a class="back" href="#fnref15-12">↩︎</a></li>
+<li id="fn15-13">MCP’s client concepts explain that roots communicate filesystem boundaries and rely on server cooperation rather than enforcing access themselves. https://modelcontextprotocol.io/docs/learn/client-concepts <a class="back" href="#fnref15-13">↩︎</a></li>
+<li id="fn15-14">Anthropic’s data-retention reference records which features are eligible for zero data retention, and establishes that eligibility is a per-feature property rather than an account-wide one. https://platform.claude.com/docs/en/manage-claude/api-and-data-retention <a class="back" href="#fnref15-14">↩︎</a></li>
+<li id="fn15-15">Anthropic’s embeddings guidance points developers to Voyage AI models and describes the general, domain-specific, contextualised, multimodal and reranking families available. https://platform.claude.com/docs/en/build-with-claude/embeddings <a class="back" href="#fnref15-15">↩︎</a></li>
+<li id="fn15-16">Anthropic’s citations documentation describes the guaranteed source pointers the feature returns, and records that citations and structured JSON output cannot be enabled on the same request. https://platform.claude.com/docs/en/build-with-claude/citations <a class="back" href="#fnref15-16">↩︎</a></li>
+<li id="fn15-17">Anthropic’s contextual-retrieval research reports the reduction in retrieval failures achieved by contextualised embeddings, contextualised sparse retrieval and reranking applied in combination. https://www.anthropic.com/news/contextual-retrieval <a class="back" href="#fnref15-17">↩︎</a></li>
+<li id="fn15-18">Anthropic’s prompt-caching documentation describes the minimum cacheable prefix, the cache lifetimes available and the write-and-read cost structure that decides whether caching pays for a given traffic shape. https://platform.claude.com/docs/en/build-with-claude/prompt-caching <a class="back" href="#fnref15-18">↩︎</a></li>
+<li id="fn15-19">Anthropic’s batch-processing documentation describes the discount, the completion window, the treatment of errored and expired requests, and how batch turnaround interacts with cache lifetime. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref15-19">↩︎</a></li>
+<li id="fn15-20">The same retention reference records that the Batch API is eligible for neither zero data retention nor HIPAA arrangements, and that a stored batch job carries its own retention period. https://platform.claude.com/docs/en/manage-claude/api-and-data-retention <a class="back" href="#fnref15-20">↩︎</a></li>
+<li id="fn15-21">Anthropic’s error reference distinguishes temporary rate limits from spend-cap rejections that can also return HTTP 429, and identifies HTTP 529 as temporary overload. https://platform.claude.com/docs/en/api/errors <a class="back" href="#fnref15-21">↩︎</a></li>
+<li id="fn15-22">Voyage AI’s reranker documentation describes the cross-encoder rerankers and their lighter variants, including the candidate counts and latencies they operate at. https://docs.voyageai.com/docs/reranker <a class="back" href="#fnref15-22">↩︎</a></li>
+<li id="fn15-23">Anthropic’s Claude Code monitoring documentation describes exporting metrics, events and traces over OpenTelemetry to any standard collector, with tracing marked beta at the time of writing. https://code.claude.com/docs/en/monitoring-usage <a class="back" href="#fnref15-23">↩︎</a></li>
+<li id="fn15-24">Anthropic’s rate-limit reference documents the usage and header fields a client can record for each request, which supply the request-level layer of an observability design. https://platform.claude.com/docs/en/api/rate-limits <a class="back" href="#fnref15-24">↩︎</a></li>
+</ol></section>
+
+</body></html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 1. Foundations: The Exam, the Stack and the Scenarios</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<p class="part">Foundations (CCAR-F)</p>
+<h1>Chapter 1. Foundations: The Exam, the Stack and the Scenarios</h1>
+<figure><img src="images/ch01-chapter-illustration.png" alt=""/></figure>
+<p>Before any domain makes sense, three things need establishing. The first is what kind of test the Claude Certified Architect – Foundations exam is. The second is what the four technologies it spans actually are. The third is which production scenarios it frames its questions inside. This chapter sets up all three.</p>
+<p>That makes it the orientation the rest of the book builds on. The exam, the stack and the scenarios form one connected picture: a scenario tells you which technology you are designing on, and the technology determines which domain’s judgement applies. Read this chapter once, and the domain chapters that follow will land on prepared ground.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Describe what the CCAR-F validates, who its candidate is and how its published domains guide architectural study</li>
+<li>Explain the scenario-driven format and why rejecting plausible wrong designs is the core skill</li>
+<li>Name the five domains and reason about study effort from their weightings</li>
+<li>Place each of the four tested technologies in the architecture: the API, the Agent SDK, Claude Code and MCP</li>
+<li>Recognise the production scenarios and the domains each one exercises</li>
+<li>Plan a domain-weighted study path through this book</li>
+</ul>
+<h2>What the Certification Validates</h2>
+<p>The CCAR-F is a foundational certification for solution architects who build production applications with Claude. The word that matters is <em>architects</em>. The certification does not show that you can write a prompt or call an endpoint. It shows that you can make sound architectural and trade-off decisions when you assemble Claude’s production stack into a working system.</p>
+<p>The intended candidate has real hands-on experience, on the order of several months of building with Claude rather than a weekend of tutorials. The exam is written as though you have already built the kind of system being described. In that picture, you have hit the failure mode being tested, and you have had to choose between the design that works and the one that merely looks reasonable.</p>
+<p>Hands-on work is useful preparation for this book. Even so, check the published guide for formal eligibility rather than treating experience advice as a registration prerequisite. The patterns in the chapters that follow are easier to retain once you have felt the problem each one solves. If a domain feels abstract as you read it, the fastest remedy is to build a small version of the scenario it describes and watch the anti-pattern fail. Memorising the surface of the tools will not get you through; understanding <em>why</em> each pattern is correct will.</p>
+<h2>The Shape of the Exam</h2>
+<p>The exam is scenario-driven. The public guide uses production situations to illustrate architectural decisions and trade-offs. The situation might be a support agent that must verify identity before a refund, a research system coordinating subagents or a CI pipeline commenting on pull requests.</p>
+<p>Anthropic’s exam guide sets out the shape.<a class="fnref" id="fnref5-1" href="#fn5-1"><sup>1</sup></a> There are 60 items in 120 minutes, which is a little under two minutes each. Items are a mix of multiple-choice and multiple-response. Each one tells you how many responses to select, so read that instruction before you read the options. An item asking for two answers wants two that together resolve the scenario, typically one that fixes the root cause and one that makes the fix operable. Four scenarios are drawn at random from a bank of six. That means you cannot safely skip a scenario on the assumption it will not appear; you prepare for all six.</p>
+<p>The interesting part is not the format but what the wrong answers are made of. The alternatives you are asked to reject are not obviously wrong. They are designs that a competent engineer might genuinely choose, if that engineer has read the documentation but never run the system in production. Three examples: terminating an agentic loop by scanning the model’s text for “task complete”; capping a loop at a fixed number of iterations and calling that the stop condition; putting a hard business rule in a prompt and trusting the model to follow it. Each is plausible, and each is wrong for a specific, teachable reason. A large part of preparation is learning to recognise and reject these on sight, which is why this book flags anti-patterns explicitly throughout.</p>
+<p><strong>Table 1-1. Designs that look right and fail</strong></p>
+<table>
+<thead>
+<tr><th>Plausible design</th><th>Why it tempts</th><th>Why it fails</th></tr>
+</thead>
+<tbody>
+<tr><td>Stop when the model says “task complete”</td><td>It sounds like the model has announced completion</td><td>Natural-language phrasing is not a control signal</td></tr>
+<tr><td>Stop after a fixed number of loop iterations</td><td>It appears to bound cost and prevent runaway behaviour</td><td>It is only a safety backstop, not a completion condition</td></tr>
+<tr><td>Put a hard business rule in the prompt</td><td>It is quick to write and easy to read</td><td>Prompt guidance does not enforce a deterministic guarantee</td></tr>
+<tr><td>Rebuild the architecture when asked for the most effective first step</td><td>It is thorough and covers every possible cause</td><td>The simplest change that addresses the root cause is the better engineering answer</td></tr>
+<tr><td>Escalate or gate on unvalidated model confidence or user sentiment alone</td><td>It sounds adaptive and customer-aware</td><td>A self-reported score is not automatically calibrated, and sentiment alone does not establish a policy trigger</td></tr>
+</tbody>
+</table>
+<p>Scoring is criterion-referenced. You are measured against a fixed standard rather than against other candidates, so a strong cohort cannot cost you a pass and a weak one cannot earn you one. The result is a scaled score from 100 to 1,000, with 720 as the cut score, which was set by a formal standard-setting study. Your report also breaks down percentage correct by domain. That breakdown is there to help you understand your performance, however, because the pass decision rests on the total scaled score alone. There is no per-domain hurdle to clear.</p>
+<div class="note info">
+<p>The booking process, the fee and the retake policy are set by Anthropic and can change between printings. Treat the current exam guide and certification page as the source of truth for those.<a class="fnref" id="fnref5-2" href="#fn5-2"><sup>2</sup></a> Treat this book as the source of truth for the architecture and judgement underneath them.</p>
+</div>
+<h2>The Five Domains and Their Weightings</h2>
+<p>The exam organises its content into five domains. Each carries a published weighting that tells you roughly its share of the questions. The weightings are the most actionable piece of the blueprint, because they tell you where to spend your study time.</p>
+<p><strong>Table 1-2. The five CCAR-F domains and their approximate weightings</strong></p>
+<table>
+<thead>
+<tr><th>Domain</th><th>Focus</th><th>Weighting</th></tr>
+</thead>
+<tbody>
+<tr><td>Agentic Architecture and Orchestration</td><td>Agentic loops, multi-agent coordination, subagents, workflow enforcement, hooks, decomposition, session state</td><td>~27%</td></tr>
+<tr><td>Tool Design and MCP Integration</td><td>Tool interfaces and descriptions, structured errors, MCP servers and resources</td><td>~18%</td></tr>
+<tr><td>Claude Code Configuration and Workflows</td><td><code>CLAUDE.md</code> hierarchy, skills, slash commands, plan mode, CI/CD</td><td>~20%</td></tr>
+<tr><td>Prompt Engineering and Structured Output</td><td>Reasoning and few-shot patterns, JSON-schema output, extraction</td><td>~20%</td></tr>
+<tr><td>Context Management and Reliability</td><td>Context budgets, summarisation, escalation, reliability</td><td>~15%</td></tr>
+</tbody>
+</table>
+<p>Two things follow from the table. First, Agentic Architecture and Orchestration is the largest domain by a clear margin. It is also the most conceptually demanding, because the subtle judgement calls live there, and this book gives it the longest chapter. Second, the remaining four are bunched closely enough that none can be neglected. A candidate who is strong on agentic architecture but weak on tool design or Claude Code configuration can still fall short.</p>
+<p>The sensible plan is to lead with the agentic domain, then ensure solid, even coverage of the rest. This book’s chapter order mirrors the table, so reading in order is itself a domain-weighted study plan.</p>
+<h2>What “Architectural Judgement” Means</h2>
+<p>It is worth being concrete about the thinking this calls for, so consider how an agentic loop knows it is finished. The correct mechanism is the structured <code>stop_reason</code> the API returns: the loop continues while the model is requesting tool calls and exits otherwise. A plausible-but-wrong mechanism reads the model’s natural-language output and stops when it sounds finished. Another stops after a fixed number of iterations.</p>
+<p>Each wrong mechanism has a specific failure. The useful question is therefore never “what is <code>stop_reason</code>” but “what breaks in a loop that terminates on parsed text”. To answer it, you hold all four designs in mind, understand the failure mode of each wrong one and recognise the one with no such failure. That is architectural judgement, and every chapter is taught towards it.</p>
+<p><strong>Table 1-3. Loop-termination judgement</strong></p>
+<table>
+<thead>
+<tr><th>Termination mechanism</th><th>Why it looks plausible</th><th>Architectural verdict</th></tr>
+</thead>
+<tbody>
+<tr><td>Continue while <code>stop_reason</code> is <code>tool_use</code></td><td>It follows the API’s structured completion signal</td><td>Correct: the loop exits on every non-<code>tool_use</code> outcome and handles each outcome explicitly</td></tr>
+<tr><td>Stop when the assistant text sounds finished</td><td>The final prose may be confident and complete</td><td>Wrong: assistant text is not a contract and may appear before work is done</td></tr>
+<tr><td>Stop after a fixed number of turns</td><td>It limits runaway cost</td><td>Wrong as the primary rule: it can stop too early or keep going after completion</td></tr>
+<tr><td>Stop only on <code>end_turn</code></td><td>It names the normal successful finish</td><td>Wrong: other non-<code>tool_use</code> outcomes also end the loop and need different handling</td></tr>
+</tbody>
+</table>
+<p>The same judgement generalises beyond loop termination. Sound designs in this space share a recognisable shape, and it is worth naming because it is what makes an unfamiliar scenario answerable:</p>
+<ul>
+<li>They constrain rather than add, because another tool, another agent or a bigger context window is rarely the fix.</li>
+<li>They repair the earliest layer of the pipeline rather than a downstream symptom.</li>
+<li>They enforce non-negotiable rules in code rather than in prose.</li>
+</ul>
+<p>These are engineering heuristics rather than anything the blueprint states, but the principles transfer even when the surface does not.</p>
+<h2>The Core Stack</h2>
+<p>Four technologies are in scope, and a recurring source of confusion is mistaking them for alternatives. They are not alternatives. They are layers and components of one stack, each solving a different problem. The boundaries between them are where the judgement lies, so it is worth drawing them before the domains begin.</p>
+<h3>The Claude API</h3>
+<p>At the base is the Claude API, specifically its Messages endpoint. You send a list of messages and optionally a set of tool definitions, and Claude returns a response. Its most important property is that it is <strong>stateless</strong>. The API keeps no memory between turns, so each request must resend the entire conversation, every prior message and every tool result.<a class="fnref" id="fnref5-3" href="#fn5-3"><sup>3</sup></a> This is not a limitation to work around; it is the design, and it explains what the higher layers do. Because the API has no memory, <em>someone</em> must maintain the conversation and resend it each turn. That someone is the application code, the SDK or the Claude Code harness.</p>
+<p>The API also provides <strong>tool use</strong>. You declare tools as schemas. Claude, rather than executing anything itself, decides when to call them and emits a structured request. The mental model is that tool use makes the model behave less like a text generator and more like a function you call.<a class="fnref" id="fnref5-4" href="#fn5-4"><sup>4</sup></a></p>
+<p>The crucial fact, which the agentic domain leans on, is that <strong>the model never executes a tool</strong>. It requests one, and the application or Anthropic’s servers carry it out. The model only requests tools and the API is stateless, so building an agent on the raw API means writing a loop: send the conversation, run any requested tools, append the results, send again. That loop, driven by <code>stop_reason</code>, is the single most important mechanism in the syllabus.</p>
+<h3>The Claude Agent SDK</h3>
+<p>The Agent SDK sits directly above the API and provides the agent machinery you would otherwise hand-write. It runs the agentic loop for you, calling tools and feeding results back until the task is done. It is also where multi-agent orchestration lives. A coordinator can spawn subagents, each with its own fresh context, system prompt and restricted tool set, in order to isolate context, run work in parallel and apply specialised instructions.</p>
+<p>The SDK also exposes <strong>hooks</strong>. These are programmatic interception points around the agent’s actions, where your own code runs and can transform, validate or block what happens. Hooks are the mechanism for <em>deterministic</em> guarantees in an otherwise probabilistic system: the place where ordinary code can constrain a non-deterministic agent.<a class="fnref" id="fnref5-5" href="#fn5-5"><sup>5</sup></a> The SDK is available for TypeScript and Python, and this book assumes you can read one of them. Reach for the SDK when building a bespoke agentic product.</p>
+<h3>Claude Code</h3>
+<p>Claude Code is an agentic coding tool. It is an agent, built on the same foundations, that operates in your codebase, reads and writes files, runs commands and works through software tasks. For the exam it plays two roles. First, it is a ready-made agent you deploy rather than build, in the terminal, in CI or in an IDE. Second, it is a rich <em>configuration surface</em>: <code>CLAUDE.md</code> for persistent instructions, Agent Skills for reusable workflows, custom slash commands, plan mode for proposing before acting and the ability to consume MCP servers.<a class="fnref" id="fnref5-6" href="#fn5-6"><sup>6</sup></a></p>
+<p>The boundary to hold is the one between Claude Code and the Agent SDK. The SDK answers “how do I build my own agentic product?”, while Claude Code answers “how do I deploy and configure a coding agent?”. A scenario about code generation or CI is usually Claude Code. A scenario about a bespoke support or research agent is usually the SDK.</p>
+<h3>The Model Context Protocol</h3>
+<p>MCP is the odd one out, and it is worth being clear why. It is not an Anthropic product feature. It is an open <em>protocol</em>, a standard for how an AI application connects to external tools and data.<a class="fnref" id="fnref5-7" href="#fn5-7"><sup>7</sup></a> An MCP server exposes capabilities behind a common interface. The principal ones are <strong>tools</strong> (actions) and <strong>resources</strong> (readable data), with reusable <strong>prompts</strong> as a third primitive. Any MCP-aware client, including Claude Code and the Agent SDK, can connect to it.</p>
+<p>The value is decoupling. You expose a backend once as a server, and every agent that speaks the protocol can use it, rather than having a bespoke integration wired into each agent. An inline tool and an MCP tool are the same idea at different scopes: a schema the model can invoke, either local to a single application or shared as a reusable integration point.</p>
+<p><strong>Table 1-4. Stack boundaries</strong></p>
+<table>
+<thead>
+<tr><th>Technology</th><th>You author</th><th>It provides</th><th>Exam boundary</th></tr>
+</thead>
+<tbody>
+<tr><td>Claude API</td><td>Application loop and request state</td><td>Stateless Messages calls, model responses, tool-use contract</td><td>Base layer; you own conversation replay and tool execution</td></tr>
+<tr><td>Agent SDK</td><td>Bespoke agent product</td><td>Loop machinery, subagents, hooks and orchestration</td><td>Use when building your own agentic system</td></tr>
+<tr><td>Claude Code</td><td>Configuration and workflow files</td><td>A deployable coding agent with project instructions, skills, slash commands, plan mode and MCP access</td><td>Use when configuring a coding agent rather than building one</td></tr>
+<tr><td>MCP</td><td>Server integrations and capability definitions</td><td>Shared tools, resources and prompts behind a standard protocol</td><td>Use when a capability should be reusable across MCP-aware clients</td></tr>
+</tbody>
+</table>
+<h3>How the Pieces Compose</h3>
+<p>These four are layers, and a real system uses several at once. Picture the customer-support agent that recurs through the guide’s scenarios:</p>
+<ul>
+<li>Every model call goes through the stateless, tool-aware API.</li>
+<li>The agent is built on the Agent SDK, which runs the loop and lets a coordinator delegate to subagents with isolated context and scoped tools.</li>
+<li>The order database, the refund service and the identity check are exposed through MCP servers so other agents can reuse them.</li>
+<li>A hook enforces the non-negotiable rule that identity is verified before a refund is issued. It does so deterministically, rather than trusting the model to remember.</li>
+</ul>
+<figure><img src="images/ch01-foundations-fig-1.png" alt="A layered diagram. At the base, the Claude API provides the stateless Messages endpoint and the tool-use contract. Above it, the Claude Agent SDK runs the agentic loop, spawns subagents and exposes hooks. Claude Code sits alongside as a deployable agent and configuration surface built on the same foundations. MCP servers connect from the side, exposing tools and resources that both Claude Code and SDK-built agents consume. Arrows show that every layer ultimately issues calls through the API."/><figcaption>Figure 1. The four technologies as a composed stack</figcaption></figure>
+<p>The same diagram, read differently, explains the developer-productivity and CI scenarios. There the deployable agent is Claude Code rather than a bespoke SDK application, so it is configured rather than built. It still consumes MCP servers, and it still bottoms out in the same API and tool-use contract. The technologies do not change; what changes is which of them you author and which you deploy. Defining any one in isolation is rarely the useful skill. Choosing among them is, and that judgement is only possible once the boundaries are clear.</p>
+<p>One mechanism at the base of that stack is worth having in plain language before <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> takes it apart, because everything above it is a variation on the same cycle.</p>
+<p>A model does not run anything. It reads, and it writes. When an agent uses a tool, the application sends the whole conversation so far to the model. The model replies that it would like a particular tool run, with particular arguments. The application runs that tool itself, appends the result to the conversation and sends the whole thing again. The model sees the result on the next pass and decides what to do next. That is the loop, and an agent is a system that runs it until some condition says to stop.</p>
+<p>Two consequences follow, and both are load-bearing for the rest of the book.</p>
+<p>The first is that the model never acts on any system directly. It emits a request, and the application decides whether to honour it. Every guarantee an architect can offer about what an agent will and will not do rests on that gap, because it is the only place enforcement can live.</p>
+<p>The second is that the conversation is yours to hold. The API remembers nothing between calls, so what the model knows on any given pass is exactly what you chose to send. Nothing accumulates by itself, and nothing is retained unless you retain it.</p>
+<p>Almost every design question in this book is a question about that cycle: what to put into it, what to allow out of it, how to keep it from running forever and how to tell whether it worked.</p>
+<p>One more decision cuts across every layer in the stack: which Claude model runs underneath. The same agent can be driven by three kinds of model:</p>
+<ul>
+<li>a fast, inexpensive model suited to high-volume screening and straightforward read-heavy work;</li>
+<li>a mid-tier model that balances speed against reasoning;</li>
+<li>the most capable model, reserved for the deepest reasoning and long-horizon agentic work.</li>
+</ul>
+<p>Matching the model to the task, rather than defaulting to the largest, is a decision that recurs across every scenario. Later chapters return to it where it bears on subagents, cost and latency.</p>
+<p>Three model families are worth telling apart by their trade-offs, which Table 1-5 summarises. Anthropic also ships flagship models above the Opus class, at premium pricing and aimed at the most demanding reasoning and long-horizon agentic work. The trade-off keeps the same shape, though: a higher rung buys deeper reasoning at greater cost and latency. The figures move between model versions, so treat the columns as the <em>shape</em> of the trade-off rather than fixed constants. The durable skill is matching the tier to the task.</p>
+<p><strong>Table 1-5. Choosing a model tier (representative families)</strong></p>
+<table>
+<thead>
+<tr><th>Tier</th><th>Context window</th><th>Relative input cost</th><th>Speed</th><th>Reach for it when</th></tr>
+</thead>
+<tbody>
+<tr><td>Fast (Haiku class)</td><td>~200K tokens</td><td>lowest</td><td>fastest</td><td>High-volume, latency-sensitive or read-heavy work</td></tr>
+<tr><td>Balanced (Sonnet class)</td><td>~1M tokens</td><td>mid</td><td>fast</td><td>General agentic work where speed and reasoning both matter</td></tr>
+<tr><td>Most capable (Opus class)</td><td>~1M tokens</td><td>highest</td><td>slowest</td><td>The hardest reasoning and long-horizon agentic tasks</td></tr>
+</tbody>
+</table>
+<p>Use the fast tier for screening, classification, batch extraction and cheap first-pass routing. Use the balanced tier for most coordinators, tool-using agents and everyday Claude Code work. Reserve the most capable tier for difficult architectural judgement, complex multi-step synthesis and the specialised subagent that receives the toughest part of a larger job.</p>
+<p>Two cautions are worth carrying. First, a larger window or a more capable tier is not automatically better. Defaulting every step to the most capable model is the same over-engineering trap as defaulting to the largest window. The right answer often routes cheap, high-volume work to the fast tier and reserves the costliest tier for the steps that genuinely need it. Second, within every tier, output tokens cost several times their input tokens. That is why returning only high-signal data (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>) is a cost lever as much as a context one.</p>
+<h2>The Production Scenarios</h2>
+<p>Questions sit inside a small set of recurring production scenarios, each stressing a different combination of domains. The guide publishes all six. Recognising which one you are in is the first move in answering well, because it tells you which technology you are designing on, which domains are in play and which anti-patterns to watch for.</p>
+<p><strong>Table 1-6. Scenario recognition map</strong></p>
+<table>
+<thead>
+<tr><th>Scenario</th><th>Architecture surface</th><th>What it stresses</th><th>Design error to avoid</th></tr>
+</thead>
+<tbody>
+<tr><td>Customer Support Resolution Agent</td><td>Agent SDK agent with MCP-backed business tools</td><td>Deterministic refund enforcement, tool disambiguation and escalation judgement</td><td>Issuing refunds before verified identity, or escalating on sentiment alone</td></tr>
+<tr><td>Code Generation with Claude Code</td><td>Claude Code configured with <code>CLAUDE.md</code>, skills, slash commands and plan mode</td><td>Configuration choices, exploration patterns and plan-before-act judgement</td><td>Treating Claude Code like a bespoke SDK product or skipping deliberate exploration</td></tr>
+<tr><td>Multi-Agent Research System</td><td>Coordinator with specialised subagents</td><td>Hub-and-spoke orchestration, context isolation, dynamic decomposition and source attribution</td><td>Letting subagents talk directly or averaging conflicting sourced findings</td></tr>
+<tr><td>Developer Productivity with Claude</td><td>Agent SDK agent with built-in tools and MCP servers</td><td>Tool design, tool restraint and codebase exploration</td><td>Choosing elaborate MCP or broad write access when a simpler scoped tool is enough</td></tr>
+<tr><td>Claude Code for Continuous Integration</td><td>Non-interactive Claude Code in CI/CD</td><td>Session isolation, CI-safe configuration and actionable pull-request feedback</td><td>Producing noisy, unactionable review comments or relying on interactive assumptions</td></tr>
+<tr><td>Structured Data Extraction</td><td>API or SDK workflow with structured output</td><td>JSON-schema validation, edge-case handling and selective human review</td><td>Treating valid JSON as semantically correct data</td></tr>
+</tbody>
+</table>
+<p>The skill this builds is a habit: identify the scenario before reaching for an answer. Doing so narrows the technology, the domains and the likely traps before you evaluate any option. It also means an unfamiliar situation is rarely a new topic. A scenario you have not seen is almost always a recombination of these decisions. A content-moderation pipeline is extraction plus escalation, and a data-migration assistant is code generation plus decomposition. If you understand the decisions, you can place a novel scenario on the same map.</p>
+<h2>How to Study with This Book</h2>
+<p>Each chapter that follows takes one domain and develops it as a single coherent treatment, sized to its weighting. Each comes with worked scenario examples, anti-pattern callouts, a Summary and Review Questions. The book closes with a readiness check.</p>
+<p>This book is designed to sit alongside Anthropic’s own free preparation materials, not to replace them. Anthropic Academy publishes courses, including a learning path aimed squarely at certification candidates. They are the natural companion to building alongside your reading, giving you guided hands-on grounding in each technology.<a class="fnref" id="fnref5-8" href="#fn5-8"><sup>8</sup></a> The exam guide itself is worth reading end to end before you book. It publishes the task statements each domain is assessed against, a set of preparation exercises and worked sample questions with explanations.</p>
+<ul>
+<li><strong>Read in domain order.</strong> Lead with the agentic domain, because it is the largest and the foundation everything else builds on, then work through the rest in order.</li>
+<li><strong>Build alongside reading.</strong> Implement the scenario a section describes and watch the anti-pattern fail, and you will never choose that design again.</li>
+<li><strong>Practise rejecting wrong designs.</strong> Work the review questions by explaining why the wrong designs are wrong, not only why the right one is right. Practice material whose wrong answers are obviously wrong builds false confidence, because the discrimination it trains is too coarse to be useful. Drilling <em>why</em> a plausible design fails transfers to situations you have never seen; memorising <em>which</em> answer is right does not.</li>
+<li><strong>Review weak domains late.</strong> The pass decision rests on your total scaled score across all five domains, so a balanced result beats a brilliant performance in one area undermined by a poor one in another.</li>
+</ul>
+<h2>Summary</h2>
+<ul>
+<li><strong>The CCAR-F validates architectural judgement.</strong> The published guide describes practical decisions across Claude’s production stack. Hands-on experience helps connect a mechanism to its failure modes, but recommended experience should not be mistaken for a formal registration prerequisite.</li>
+<li><strong>The published format requires careful reading.</strong> The guide specifies 60 items in 120 minutes, mixing multiple-choice and multiple-response questions across four scenarios drawn from six. Each item states how many responses to select; the scaled passing score is 720.</li>
+<li><strong>Booking information belongs to the current programme rules.</strong> Registration and delivery run through the Partner Academy and Pearson VUE. Verify fees, scheduling and renewal requirements before booking rather than treating a printed operational detail as a permanent programme commitment.</li>
+<li><strong>Five domain weights guide study effort.</strong> The guide assigns agentic architecture 27 per cent, tool design and MCP 18, Claude Code configuration 20, prompting and structured output 20 and context and reliability 15. Smaller domains still require deliberate preparation.</li>
+<li><strong>Architectural judgement starts with the actual constraint.</strong> Identify what must hold, locate the earliest failing layer and compare the consequences of alternative designs. Mandatory rules need enforcement at the action boundary; adding agents, tools or prompt text needs a reason.</li>
+<li><strong>The four technologies compose into one system.</strong> The API supplies model interaction, the Agent SDK supplies an agent runtime, Claude Code supplies a developer agent and MCP supplies reusable integration. Their responsibilities overlap in workflows without making them interchangeable products.</li>
+<li><strong>The application owns the API conversation.</strong> Each request supplies the relevant history, and a client-tool request requires application execution followed by a tool result. A model-generated request is not evidence that an action occurred or that its prerequisites were satisfied.</li>
+<li><strong>The Agent SDK and Claude Code solve different delivery problems.</strong> The SDK embeds agent behaviour in an application; Claude Code provides repository workflows, tools and configuration for developers. Choose according to who uses the system and who operates its runtime.</li>
+<li><strong>MCP exposes three distinct primitives.</strong> Tools offer model-controlled actions, resources offer application-controlled context and prompts offer user-controlled templates. Reusable integration still needs a host, appropriate credentials and application controls; the protocol does not replace the rest of the architecture.</li>
+<li><strong>Model choice follows workload and consequence.</strong> Routine routing may suit a faster model, while difficult reasoning may justify greater capability. Compare quality, latency and cost together, including output volume, instead of assigning the most capable tier to every step.</li>
+<li><strong>The guide’s six scenarios connect the domains.</strong> Customer support, code generation, multi-agent research, developer productivity, CI/CD and structured extraction each combine several decisions. Use their technology and workflow boundaries to practise transferring architectural judgement to unfamiliar production situations.</li>
+<li><strong>Study combines weighted reading with original practice.</strong> Build small versions of the workflows, answer the review questions and explain why alternative designs fail. Revisit weak domains with concrete evidence from implementation, rather than relying on remembered terminology alone.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> develops the agentic loop, orchestration and deterministic control that underpin the highest-weighted Foundations domain.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Why does memorising configuration fields and API parameters prepare you poorly for the CCAR-F?</strong> Frame your answer in terms of what the questions actually ask you to do.</li>
+<li><strong>Give one plausible-but-wrong way to terminate an agentic loop, and explain why a competent engineer might choose it.</strong> What makes a wrong design of this kind hard to spot?</li>
+<li><strong>Explain why the Claude API’s statelessness forces the existence of a loop, and say which component maintains the conversation in a raw-API application, an Agent SDK application and Claude Code.</strong></li>
+<li><strong>A scenario describes a bespoke multi-agent research product with its own deployment and tools.</strong> Which layer of the stack are you primarily designing on, and why is it not Claude Code?</li>
+<li><strong>Distinguish a tool defined inline in an SDK configuration from a tool exposed by an MCP server.</strong> What advantage does the MCP version provide, and when is inline the better fit?</li>
+<li><strong>A colleague proposes skipping the Context Management and Reliability domain because it has the smallest weighting.</strong> Explain why this is a poor decision.</li>
+<li><strong>A scenario describes an agent issuing refunds.</strong> Name the scenario, the architecture surface you are likely designing on, the domain mix and the design error most likely to look correct.</li>
+<li><strong>A system needs to classify millions of short documents, coordinate ordinary tool-using work and perform one difficult synthesis step.</strong> Which model tier fits each stage, and why is “use the most capable model everywhere” a weak answer?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn5-1">Anthropic’s <em>Claude Certified Architect – Foundations Exam Guide</em> is the authoritative reference for candidates. It publishes the content blueprint and domain weightings, the six production scenarios, the task statements each domain is assessed against, exam mechanics and scoring, preparation exercises and worked sample questions. Download the current version from the certification page before booking. https://www.anthropic.com/learn <a class="back" href="#fnref5-1">↩︎</a></li>
+<li id="fn5-2">Anthropic publishes certification information, including the Claude Certified Architect programme and Anthropic Academy through which it is administered, on its learning pages. Verify current exam format, scoring and registration details there before relying on them. https://www.anthropic.com/learn <a class="back" href="#fnref5-2">↩︎</a></li>
+<li id="fn5-3">Anthropic’s Messages API guide states that the API is stateless and that you always send the full conversational history with each request. https://platform.claude.com/docs/en/build-with-claude/working-with-messages <a class="back" href="#fnref5-3">↩︎</a></li>
+<li id="fn5-4">Anthropic’s tool-use documentation describes the tool-use contract, the distinction between client-executed and server-executed tools, and the agentic loop driven by <code>stop_reason</code>. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref5-4">↩︎</a></li>
+<li id="fn5-5">Anthropic’s Agent SDK overview describes the SDK running the agent loop, spawning subagents with their own instructions and scoped tools, and exposing lifecycle hooks that validate, log, block or transform agent behaviour. https://code.claude.com/docs/en/agent-sdk/overview <a class="back" href="#fnref5-5">↩︎</a></li>
+<li id="fn5-6">Anthropic’s Claude Code overview describes it as an agentic coding tool and documents <code>CLAUDE.md</code>, skills, slash commands, plan review and MCP integration. https://code.claude.com/docs/en/overview <a class="back" href="#fnref5-6">↩︎</a></li>
+<li id="fn5-7">The Model Context Protocol documentation describes MCP as an open standard for connecting AI applications to external tools and data sources over a common interface. https://modelcontextprotocol.io/docs <a class="back" href="#fnref5-7">↩︎</a></li>
+<li id="fn5-8">Anthropic Academy hosts its free course catalogue, including the learning path Anthropic describes as the first step towards certification, at https://anthropic.skilljar.com/ <a class="back" href="#fnref5-8">↩︎</a></li>
+</ol></section>
+
+</body></html>

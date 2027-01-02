@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 2. Agentic Architecture and Orchestration</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 2. Agentic Architecture and Orchestration</h1>
+<figure><img src="images/ch02-chapter-illustration.png" alt=""/></figure>
+<p>This is the heaviest domain on the exam, at around 27 per cent, and the most conceptually demanding, because the subtle judgement calls live here. Every agent the exam describes runs on the same foundation, whether it is the support agent, the research coordinator or the CI reviewer. That foundation is a loop: it sends the conversation to Claude, inspects the response, runs any requested tools and sends again.</p>
+<p>Get the loop right and the rest builds on a sound foundation. Get it wrong, most often by deciding <em>when to stop</em> incorrectly, and nothing above it can save the system. On top of the loop sit multi-agent orchestration, deterministic workflow enforcement, hooks, task decomposition and session state. This chapter treats the domain as one connected subject because its parts genuinely connect. A prerequisite gate is a hook, a hook is the deterministic counterpart to a prompt and a subagent is a fresh loop with isolated context.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Implement the agentic loop as a cycle driven by <code>stop_reason</code>, and reject the termination anti-patterns</li>
+<li>Steer tool use with <code>tool_choice</code> and distinguish its guarantees from prompt nudges</li>
+<li>Design hub-and-spoke coordinator-subagent systems with isolated context and dynamic selection, and choose between subagents and agent teams</li>
+<li>Spawn and configure subagents, distinguish built-in types and forks, and pass complete context explicitly</li>
+<li>Choose deterministic enforcement over prompt guidance when compliance is required</li>
+<li>Apply hooks for deterministic guarantees and data normalisation</li>
+<li>Select prompt chaining or dynamic decomposition, and avoid attention dilution</li>
+<li>Manage session continuity and avoid acting on stale context</li>
+</ul>
+<p>The sections that follow track the dependency order of these parts. The agentic loop comes first because everything else assumes it: orchestration spawns fresh loops, hooks fire at points within the loop, decomposition splits work across loops and sessions persist a loop’s history.</p>
+<p>Several sections then introduce a cluster of named values: the <code>stop_reason</code> outcomes, the <code>tool_choice</code> modes, the hook events and the hook types. Each cluster is gathered into a table you can read once and return to as reference. What matters is which value to reach for in a given situation, not blind recall, so read for the judgement the tables encode rather than memorising every row on a first pass. Within each cluster one table carries the load-bearing judgement: Table 2-1 for loop termination and Table 2-16 for the hook types. The others are reference to return to, so a first read can dwell on those two and skim the rest.</p>
+<h2>The Agentic Loop</h2>
+<p>Every Claude agent follows the same cycle. The application sends the conversation to the model and inspects <code>stop_reason</code>. While the model is requesting tools, the application runs them and re-sends; on any other outcome, it exits.</p>
+<p>Two properties of the API make this the only correct shape. First, the API is <strong>stateless</strong>, so each request resends the entire conversation, and the application owns and grows that conversation. Second, the model never executes a tool. It emits a structured request, and the application runs the operation and returns the result.<a class="fnref" id="fnref6-1" href="#fn6-1"><sup>1</sup></a></p>
+<p>A detail worth getting exactly right is the shape of the tool-result turn:<a class="fnref" id="fnref6-2" href="#fn6-2"><sup>2</sup></a></p>
+<ul>
+<li>Tool results return in a <strong>user</strong> message as <code>tool_result</code> blocks, not as a system or assistant message.</li>
+<li>A response with multiple <code>tool_use</code> blocks, meaning parallel tool calls, needs a matching <code>tool_result</code> for each.</li>
+<li>Within that user message, the <code>tool_result</code> blocks must come <em>first</em>, before any text block. Placing text ahead of a <code>tool_result</code> is rejected with an error.</li>
+<li>Better still, send the <code>tool_result</code> blocks <em>alone</em>. A trailing text block, even a friendly “here is the result”, teaches the model to stop and wait for user input, and is a documented cause of empty two- or three-token <code>end_turn</code> responses mid-task. Recover from one with a fresh continuation message, never an unchanged retry.</li>
+<li>When a tool fails rather than succeeds, its <code>tool_result</code> carries <code>is_error: true</code>. Structured error propagation and recovery built on that signal are the subject of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>.</li>
+</ul>
+<figure><img src="images/ch02-agentic-architecture-fig-1.png" alt="A flowchart of the agentic loop. The application builds a request carrying the system prompt, the full conversation history and the available tools, and sends it. It receives a response and inspects stop_reason. If stop_reason is tool_use, the application executes each requested tool, appends one tool_result block per tool_use in a new user message, and sends again, closing the loop. For any other value, the loop exits and the application handles the outcome, such as end_turn, max_tokens, stop_sequence or refusal."/><figcaption>Figure 2. The agentic loop</figcaption></figure>
+<p>Against the raw Messages API, the whole loop is a dozen lines of application code. Writing it out makes the termination rule concrete: the loop continues only while <code>stop_reason</code> is <code>tool_use</code>.</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="k">import</span> <span class="nx">Anthropic</span> <span class="k">from</span> <span class="s2">"@anthropic-ai/sdk"</span><span class="p">;</span>
+<span class="linenos"> 2 </span>
+<span class="linenos"> 3 </span><span class="kd">const</span> <span class="nx">client</span> <span class="o">=</span> <span class="k">new</span> <span class="nx">Anthropic</span><span class="p">();</span>
+<span class="linenos"> 4 </span><span class="kd">const</span> <span class="nx">messages</span> <span class="o">=</span> <span class="p">[{</span> <span class="nx">role</span><span class="o">:</span> <span class="s2">"user"</span><span class="p">,</span> <span class="nx">content</span>: <span class="kt">userRequest</span> <span class="p">}];</span>
+<span class="linenos"> 5 </span>
+<span class="linenos"> 6 </span><span class="k">while</span> <span class="p">(</span><span class="kc">true</span><span class="p">)</span> <span class="p">{</span>
+<span class="linenos"> 7 </span>  <span class="kd">const</span> <span class="nx">response</span> <span class="o">=</span> <span class="k">await</span> <span class="nx">client</span><span class="p">.</span><span class="nx">messages</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span>
+<span class="linenos"> 8 </span>    <span class="nx">model</span><span class="o">:</span> <span class="s2">"claude-sonnet-5"</span><span class="p">,</span>
+<span class="linenos"> 9 </span>    <span class="nx">max_tokens</span>: <span class="kt">1024</span><span class="p">,</span>
+<span class="linenos">10 </span>    <span class="nx">tools</span><span class="p">,</span>
+<span class="linenos">11 </span>    <span class="nx">tool_choice</span><span class="o">:</span> <span class="p">{</span> <span class="kd">type</span><span class="o">:</span> <span class="s2">"auto"</span> <span class="p">},</span> <span class="c1">// auto: Claude decides; any/tool force a call</span>
+<span class="linenos">12 </span>    <span class="nx">messages</span><span class="p">,</span>
+<span class="linenos">13 </span>  <span class="p">});</span>
+<span class="linenos">14 </span>
+<span class="linenos">15 </span>  <span class="c1">// The termination rule: continue only while Claude is requesting tools.</span>
+<span class="linenos">16 </span>  <span class="k">if</span> <span class="p">(</span><span class="nx">response</span><span class="p">.</span><span class="nx">stop_reason</span> <span class="o">!==</span> <span class="s2">"tool_use"</span><span class="p">)</span> <span class="p">{</span>
+<span class="linenos">17 </span>    <span class="k">break</span><span class="p">;</span> <span class="c1">// end_turn, max_tokens, stop_sequence, refusal, ... each handled on exit</span>
+<span class="linenos">18 </span>  <span class="p">}</span>
+<span class="linenos">19 </span>
+<span class="linenos">20 </span>  <span class="c1">// Keep the assistant turn, then answer every tool_use with a tool_result.</span>
+<span class="linenos">21 </span>  <span class="nx">messages</span><span class="p">.</span><span class="nx">push</span><span class="p">({</span> <span class="nx">role</span><span class="o">:</span> <span class="s2">"assistant"</span><span class="p">,</span> <span class="nx">content</span>: <span class="kt">response.content</span> <span class="p">});</span>
+<span class="linenos">22 </span>
+<span class="linenos">23 </span>  <span class="kd">const</span> <span class="nx">toolResults</span> <span class="o">=</span> <span class="nx">response</span><span class="p">.</span><span class="nx">content</span>
+<span class="linenos">24 </span>    <span class="p">.</span><span class="nx">filter</span><span class="p">((</span><span class="nx">block</span><span class="p">)</span> <span class="o">=&gt;</span> <span class="nx">block</span><span class="p">.</span><span class="kd">type</span> <span class="o">===</span> <span class="s2">"tool_use"</span><span class="p">)</span>
+<span class="linenos">25 </span>    <span class="p">.</span><span class="nx">map</span><span class="p">((</span><span class="nx">block</span><span class="p">)</span> <span class="o">=&gt;</span> <span class="p">({</span>
+<span class="linenos">26 </span>      <span class="kd">type</span><span class="o">:</span> <span class="s2">"tool_result"</span><span class="p">,</span>
+<span class="linenos">27 </span>      <span class="nx">tool_use_id</span>: <span class="kt">block.id</span><span class="p">,</span>
+<span class="linenos">28 </span>      <span class="nx">content</span>: <span class="kt">runTool</span><span class="p">(</span><span class="nx">block</span><span class="p">.</span><span class="nx">name</span><span class="p">,</span> <span class="nx">block</span><span class="p">.</span><span class="nx">input</span><span class="p">),</span> <span class="c1">// your code executes the tool</span>
+<span class="linenos">29 </span>    <span class="p">}));</span>
+<span class="linenos">30 </span>
+<span class="linenos">31 </span>  <span class="c1">// tool_result blocks go back in a user message, results first.</span>
+<span class="linenos">32 </span>  <span class="nx">messages</span><span class="p">.</span><span class="nx">push</span><span class="p">({</span> <span class="nx">role</span><span class="o">:</span> <span class="s2">"user"</span><span class="p">,</span> <span class="nx">content</span>: <span class="kt">toolResults</span> <span class="p">});</span>
+<span class="linenos">33 </span><span class="p">}</span>
+</pre></figure>
+<p>The application owns <code>messages</code> and grows it each pass. The model never runs <code>runTool</code> itself, and the single <code>stop_reason !== "tool_use"</code> test is the loop’s only exit. The <code>tool_choice</code> on the request is the other steering knob. Everything the rest of this section adds is a refinement of this shape: the full set of <code>stop_reason</code> values, the <code>tool_choice</code> forms and, at the end, the Agent SDK’s <code>ResultMessage</code> wrapper.</p>
+<h3>The Termination Rule</h3>
+<p>Here is the single most important sentence in the domain:</p>
+<blockquote>The loop continues while <code>stop_reason</code> is <code>tool_use</code>, and exits on any other value.</blockquote>
+<p>The condition is <code>while stop_reason == "tool_use"</code>, <strong>not</strong> “loop until <code>end_turn</code>”.<a class="fnref" id="fnref6-3" href="#fn6-3"><sup>3</sup></a> The difference matters because <code>end_turn</code> is not the only way a loop can end. A response can stop because it was truncated at the token limit, hit a stop sequence or was refused on safety grounds. A correct implementation checks for exactly one value to <em>continue</em>, <code>tool_use</code>, and treats every other value as an exit that may need its own handling. A finished answer, a truncated response and a refusal are three different outcomes.</p>
+<p>(One narrow exception sits at the edge of the GA surface. With the server-side compaction feature, which is beta at the time of writing, the API can return a <code>compaction</code> stop reason. Unlike every other non-<code>tool_use</code> value, it signals the loop to continue; <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> covers it.)</p>
+<p><strong>Table 2-1. <code>stop_reason</code> values and the loop’s response</strong></p>
+<table>
+<thead>
+<tr><th>Value</th><th>Meaning</th><th>Loop action</th></tr>
+</thead>
+<tbody>
+<tr><td><code>tool_use</code></td><td>Claude is requesting one or more client tools</td><td>Continue: execute tools, append <code>tool_result</code>, re-send</td></tr>
+<tr><td><code>end_turn</code></td><td>Natural completion</td><td>Exit: use the response as the final answer</td></tr>
+<tr><td><code>max_tokens</code></td><td>Hit the request’s <code>max_tokens</code> cap</td><td>Exit: response truncated; raise the cap or ask Claude to continue</td></tr>
+<tr><td><code>stop_sequence</code></td><td>Emitted a configured stop sequence</td><td>Exit: handle per application logic</td></tr>
+<tr><td><code>refusal</code></td><td>Declined for safety reasons</td><td>Exit: inspect the details; rephrase or try another approach</td></tr>
+<tr><td><code>pause_turn</code></td><td>A server-tool loop hit its internal iteration cap</td><td>Re-send the paused response unmodified to let it continue</td></tr>
+<tr><td><code>model_context_window_exceeded</code></td><td>The response filled the model’s context window</td><td>Exit: treat as truncated; the response is valid but limited</td></tr>
+</tbody>
+</table>
+<p>Two values deserve a separate note. <code>pause_turn</code> belongs to the <em>server-side</em> loop used by <strong>server tools</strong>: tools such as web search and code execution that run on Anthropic’s own infrastructure rather than in your application’s loop. Because the model executes them server-side, the application never builds <code>tool_result</code> blocks for them. Instead, it re-sends the conversation, including the paused response, to let the server-side loop resume.<a class="fnref" id="fnref6-4" href="#fn6-4"><sup>4</sup></a></p>
+<p><code>model_context_window_exceeded</code> is really a context-management failure mode (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>). It is distinct from <code>max_tokens</code>. The value <code>max_tokens</code> is a per-request output cap <em>you</em> set, while <code>model_context_window_exceeded</code> means the conversation plus the response has reached the <em>model’s</em> hard context limit. The response is valid but limited, and it is handled as truncation rather than an error.</p>
+<p>A <code>max_tokens</code> exit can land in the middle of a <code>tool_use</code> block, leaving the final content block an incomplete tool call whose JSON will not parse. Handle it as any other truncation and retry with a higher cap; parsing or repairing the partial call is the wrong move.</p>
+<p><code>refusal</code> carries a subtlety of its own. A safety refusal is a <em>successful</em> response: HTTP 200 with <code>stop_reason: "refusal"</code>, not an HTTP error. A loop whose error handling watches status codes or error rates therefore never notices it, and only code that branches on <code>stop_reason</code> sees it. A refusal is also sticky. Re-sending the same conversation unchanged produces the same refusal, so the application must reset or amend the turn before continuing: rephrase it, drop the refused content, clear the history or switch model.<a class="fnref" id="fnref6-5" href="#fn6-5"><sup>5</sup></a></p>
+<p><strong>Table 2-2. Termination signals across API and SDK</strong></p>
+<table>
+<thead>
+<tr><th>Signal</th><th>Where it appears</th><th>What the application does</th><th>Common trap</th></tr>
+</thead>
+<tbody>
+<tr><td><code>tool_use</code></td><td>Messages API <code>stop_reason</code></td><td>Run client tools, append <code>tool_result</code>, send again</td><td>Treating tool use as a final answer</td></tr>
+<tr><td><code>pause_turn</code></td><td>Messages API <code>stop_reason</code> with server tools</td><td>Re-send the paused assistant response so the server-side loop can continue</td><td>Building client <code>tool_result</code> blocks for server tools</td></tr>
+<tr><td><code>max_tokens</code></td><td>Messages API <code>stop_reason</code></td><td>Treat as truncated and continue or raise the cap</td><td>Treating the partial text as complete</td></tr>
+<tr><td><code>model_context_window_exceeded</code></td><td>Messages API <code>stop_reason</code></td><td>Treat as valid but truncated by the model context limit</td><td>Confusing context limit with the request’s output cap</td></tr>
+<tr><td>Error subtypes</td><td>Agent SDK <code>ResultMessage.subtype</code></td><td>Check the subtype before reading <code>result</code></td><td>Reading <code>result</code> when the loop stopped short</td></tr>
+</tbody>
+</table>
+<p>The raw API reports termination through <code>stop_reason</code>. The Agent SDK instead wraps the whole loop’s outcome in a <code>ResultMessage</code> whose <code>subtype</code> records why it ended. The subtype is <code>success</code>, or one of <code>error_max_turns</code>, <code>error_max_budget_usd</code>, <code>error_during_execution</code> and <code>error_max_structured_output_retries</code>.</p>
+<p>Only <code>success</code> carries a <code>result</code> payload; an error subtype signals that the loop stopped short. Reading <code>result</code> without first checking the subtype is the SDK-level version of acting on the wrong termination signal. The <code>error_max_turns</code> and <code>error_max_budget_usd</code> subtypes are where the runaway-cost backstops discussed later in this chapter surface to the caller.</p>
+<h3>Steering with <code>tool_choice</code></h3>
+<p>The <code>tool_choice</code> parameter controls whether and which tool the model may call on a turn. It has four forms, and one nuance among them matters more than the rest.<a class="fnref" id="fnref6-6" href="#fn6-6"><sup>6</sup></a></p>
+<p><strong>Table 2-3. <code>tool_choice</code> values</strong></p>
+<table>
+<thead>
+<tr><th>Value</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>auto</code> (default)</td><td>Claude decides each turn whether to call a tool or answer directly</td></tr>
+<tr><td><code>none</code></td><td>Claude may not call any tool this turn</td></tr>
+<tr><td><code>any</code></td><td>Claude must call some tool, but chooses which</td></tr>
+<tr><td><code>tool</code> (named)</td><td>Claude must call the one named tool</td></tr>
+</tbody>
+</table>
+<p>The nuance is the difference between <code>any</code> and the named <code>tool</code> form. The value <code>any</code> guarantees <em>a</em> tool call but not <em>which</em> one; to force a specific tool, you must name it. The value <code>none</code> is the mirror image. It allows a text-only turn even when tools are defined, which is useful in structured-output and summarisation steps.</p>
+<p>The deeper point is that <code>tool_choice</code> is a hard guarantee enforced by the API, whereas a system-prompt instruction like “always call a tool first” is only a nudge.<a class="fnref" id="fnref6-7" href="#fn6-7"><sup>7</sup></a> That theme runs through the whole domain: when behaviour must be guaranteed, use the mechanism that enforces it, not the prompt that requests it.</p>
+<h3>The Termination Anti-Patterns</h3>
+<p>Recognising wrong stop mechanisms matters more than reciting the right one, because the wrong ones are what you will actually meet in code review.</p>
+<ul>
+<li><strong>Parsing natural-language text to decide when to stop.</strong> This means inspecting the model’s prose for “task complete” or “I’m done” and terminating when it appears. The model’s phrasing is not a contract. It varies, it can appear mid-task and it can be absent when the task is done. The structured completion signal is <code>stop_reason</code>. The general principle: if you are writing a regex to extract a decision from model output, that decision should have been a tool call.</li>
+<li><strong>An iteration cap as the primary stop mechanism.</strong> “Stop after ten loops” is a runaway-cost backstop, not a completion signal. As the thing that decides completion, it is wrong in both directions: it truncates work that needed an eleventh turn, and it keeps looping when the task finished at turn three. A safety cap may coexist with the real control, but <code>stop_reason</code> must decide completion.</li>
+<li><strong>Treating assistant text as a completion indicator.</strong> This is a special case of the first, aimed at end-of-task detection. A summary, a closing sentence or a confident tone says nothing reliable about whether the model intends to continue.</li>
+</ul>
+<h3>The Loop in the Agent SDK</h3>
+<p>The raw Messages API loop is the mechanism; the Agent SDK is the abstraction over it. In the raw loop, you wrote the <code>while</code> loop, checked <code>stop_reason</code> and assembled <code>tool_result</code> blocks by hand. The SDK does all of that internally. You call <code>query()</code> once and iterate the messages it streams, reading the terminal <code>ResultMessage</code> rather than driving the cycle yourself.<a class="fnref" id="fnref6-8" href="#fn6-8"><sup>8</sup></a></p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="k">import</span> <span class="p">{</span> <span class="nx">query</span> <span class="p">}</span> <span class="k">from</span> <span class="s2">"@anthropic-ai/claude-agent-sdk"</span><span class="p">;</span>
+<span class="linenos"> 2 </span>
+<span class="linenos"> 3 </span><span class="k">for</span> <span class="k">await</span> <span class="p">(</span><span class="kd">const</span> <span class="nx">message</span> <span class="k">of</span> <span class="nx">query</span><span class="p">({</span>
+<span class="linenos"> 4 </span>  <span class="nx">prompt</span><span class="o">:</span> <span class="s2">"Find and fix the failing tests in auth.ts"</span><span class="p">,</span>
+<span class="linenos"> 5 </span>  <span class="nx">options</span><span class="o">:</span> <span class="p">{</span>
+<span class="linenos"> 6 </span>    <span class="nx">allowedTools</span><span class="o">:</span> <span class="p">[</span><span class="s2">"Read"</span><span class="p">,</span> <span class="s2">"Edit"</span><span class="p">,</span> <span class="s2">"Bash"</span><span class="p">,</span> <span class="s2">"Glob"</span><span class="p">,</span> <span class="s2">"Grep"</span><span class="p">],</span> <span class="c1">// auto-approved, no prompting</span>
+<span class="linenos"> 7 </span>    <span class="nx">maxTurns</span>: <span class="kt">30</span><span class="p">,</span> <span class="c1">// runaway-cost backstop, not the completion signal</span>
+<span class="linenos"> 8 </span>  <span class="p">},</span>
+<span class="linenos"> 9 </span><span class="p">}))</span> <span class="p">{</span>
+<span class="linenos">10 </span>  <span class="k">if</span> <span class="p">(</span><span class="nx">message</span><span class="p">.</span><span class="kd">type</span> <span class="o">===</span> <span class="s2">"result"</span><span class="p">)</span> <span class="p">{</span>
+<span class="linenos">11 </span>    <span class="k">if</span> <span class="p">(</span><span class="nx">message</span><span class="p">.</span><span class="nx">subtype</span> <span class="o">===</span> <span class="s2">"success"</span><span class="p">)</span> <span class="p">{</span>
+<span class="linenos">12 </span>      <span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">message</span><span class="p">.</span><span class="nx">result</span><span class="p">);</span> <span class="c1">// only success carries a result payload</span>
+<span class="linenos">13 </span>    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+<span class="linenos">14 </span>      <span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="sb">`Stopped: </span><span class="si">${</span><span class="nx">message</span><span class="p">.</span><span class="nx">subtype</span><span class="si">}</span><span class="sb">`</span><span class="p">);</span> <span class="c1">// error_max_turns, error_max_budget_usd, ...</span>
+<span class="linenos">15 </span>    <span class="p">}</span>
+<span class="linenos">16 </span>  <span class="p">}</span>
+<span class="linenos">17 </span><span class="p">}</span>
+</pre></figure>
+<p>The termination check, the <code>stop_reason</code> inspection and the <code>tool_result</code> bookkeeping now live inside <code>query()</code>, and the caller never sees them. What surfaces instead is the <code>ResultMessage</code> and its <code>subtype</code> from Table 2-2. The value <code>success</code> carries the answer, and <code>error_max_turns</code> and the related subtypes report the runaway-cost backstops.</p>
+<p>The same discipline still applies. The option <code>maxTurns</code> is a backstop, not the completion test. And because a few trailing events can arrive after the <code>ResultMessage</code>, the consumer iterates the stream to completion rather than breaking on the result.</p>
+<p>Note precisely what <code>maxTurns</code> counts: tool-use turns, meaning the round trips where the model calls a tool. The final text-only response that ends the loop is not counted, and it is free. A cap of thirty therefore allows thirty tool-using turns and still returns the answer. Within a single turn the model can request several tools at once. Read-only tools then run concurrently while state-modifying ones run sequentially (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a>).<a class="fnref" id="fnref6-9" href="#fn6-9"><sup>9</sup></a></p>
+<h2>Coordinator-Subagent Orchestration</h2>
+<p>Some work is better split. The right architecture is a coordinator that delegates to subagents in a <strong>hub-and-spoke</strong> pattern when any of these holds:</p>
+<ul>
+<li>the subtasks are independent;</li>
+<li>each subtask would otherwise bloat one agent’s context;</li>
+<li>different subtasks need different instructions or tools.</li>
+</ul>
+<p>This topology is what makes the system observable and recoverable, because every inter-agent step passes through one place that can track state, detect failure and aggregate.</p>
+<figure><img src="images/ch02-agentic-architecture-fig-2.png" alt="A hub-and-spoke diagram. A coordinator sits at the centre as the hub, responsible for decomposition, delegation, aggregation and error handling. Three subagents surround it as spokes, each with isolated context and scoped tools. A two-way arrow links the coordinator to each subagent, labelled delegate and return result. A dotted line between two subagents is labelled “no subagent-to-subagent channel”, showing that subagents never communicate directly and must route through the coordinator."/><figcaption>Figure 3. Hub-and-spoke coordinator-subagent orchestration</figcaption></figure>
+<p>The coordinator owns four responsibilities, and naming them locates where a design has gone wrong:</p>
+<ul>
+<li><strong>Decomposition.</strong> Break the request into subtasks.</li>
+<li><strong>Delegation.</strong> Assign each to an appropriate subagent.</li>
+<li><strong>Aggregation.</strong> Combine results into a coherent output.</li>
+<li><strong>Error handling.</strong> Decide what to do on subagent failure.</li>
+</ul>
+<p>Subagents earn their place by one of three things:</p>
+<ul>
+<li><strong>Isolating context.</strong> A subagent that reads twenty documents returns only its conclusion, not the documents.</li>
+<li><strong>Parallelism.</strong> Independent subtasks finish in the time of the slowest.</li>
+<li><strong>Specialisation.</strong> A subagent carries its own system prompt and restricted tools.</li>
+</ul>
+<p>If a subtask needs none of these, a single agent is the simpler and better design. This is all the more true because the cost multiple is steep. In Anthropic’s production experience, an agent uses roughly four times the tokens of a chat interaction, and a multi-agent system around fifteen times, so the architecture has to earn that cost.<a class="fnref" id="fnref6-10" href="#fn6-10"><sup>10</sup></a> Each subagent returns only its final message to the coordinator, which receives it verbatim. The subagent’s intermediate tool calls stay inside it, which is the whole point.</p>
+<div class="note warning">
+<p>The most common orchestration mistake is subagents that talk to each other directly. It looks efficient and is always wrong, because it dismantles the hub: the coordinator can no longer track state, detect failure or aggregate results it never saw. If two subagents must share information, it routes through the coordinator. Subagent A returns its finding, and the coordinator passes what is needed into the prompt that spawns subagent B. There is no subagent-to-subagent channel by design.</p>
+</div>
+<h3>Passing Context, with Sources</h3>
+<p>A subagent’s context starts fresh (see the next section), so the coordinator must give it what it needs. The discipline that pays off is passing <em>structured</em> context with source attribution rather than dumping raw conversation. A finding should travel with where it came from, a claim paired with its document, section and confidence. That makes the system auditable: a human can trace a claim to its origin, and the coordinator can detect when two sources disagree.</p>
+<p><strong>Table 2-4. Handling source conflicts</strong></p>
+<table>
+<thead>
+<tr><th>Do</th><th>Do not</th></tr>
+</thead>
+<tbody>
+<tr><td>Annotate each finding with its source</td><td>Average conflicting figures into a third number</td></tr>
+<tr><td>Preserve document, section and confidence where available</td><td>Take the higher or lower figure because it feels safer</td></tr>
+<tr><td>Surface unresolved conflict to the coordinator</td><td>Silently choose one source without recording the conflict</td></tr>
+<tr><td>Escalate to a human when evidence cannot resolve the conflict</td><td>Strip attribution and present a single unsupported answer</td></tr>
+</tbody>
+</table>
+<p>Averaging two conflicting figures into a third that appears in neither source is the research scenario’s signature anti-pattern. It destroys the attribution that makes the answer trustworthy.</p>
+<h3>Scoped Tools and Dynamic Selection</h3>
+<p>A subagent should hold only the tools its task requires. A read-only analyst gets read, grep and glob; a test-runner adds the ability to run commands. This is partly least privilege, since a reviewer with no write tool cannot corrupt a file, but it is also a coordination control.</p>
+<p>Consider a synthesis subagent whose job is to combine already-gathered findings. If it still holds a search tool, it will keep launching fresh searches mid-synthesis. The fix is to <em>remove the tool</em>, not to reword its description. The subagent understands the tool perfectly; it simply should not have it.</p>
+<p><strong>Table 2-5. Wrong-layer orchestration fixes</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Correct layer</th><th>Fix</th></tr>
+</thead>
+<tbody>
+<tr><td>Wrong tool chosen from the available set</td><td>Tool description</td><td>Make descriptions mutually exclusive</td></tr>
+<tr><td>Tool should not be available to this subagent at all</td><td>Tool scoping</td><td>Remove the tool or use a tighter allowlist</td></tr>
+<tr><td>Every specialist runs on every request</td><td>Coordinator selection</td><td>Select subagents dynamically from the task</td></tr>
+<tr><td>Synthesis keeps launching fresh searches</td><td>Subagent tool scope</td><td>Remove search tools from the synthesis role</td></tr>
+</tbody>
+</table>
+<p>This “wrong layer” judgement recurs in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a>: a tool the agent should not use at all is a scoping problem, not a description problem. A coordinator should also select subagents <em>dynamically</em> according to the request, not run a fixed roster every time. Always-on pipelines waste tokens and latency and add failure surface for work that was never needed.</p>
+<h3>Agent Teams: When Coordination Goes Peer-to-Peer</h3>
+<p>Hub-and-spoke is not the only multi-agent shape, and it is worth contrasting with the alternative. <strong>Agent teams</strong>, which are experimental at the time of writing, replace the strict hub with a set of peer <strong>teammates</strong>. Each teammate runs as a full, independent Claude Code session and, crucially, <strong>messages the others directly</strong> rather than only reporting back to a lead.<a class="fnref" id="fnref6-11" href="#fn6-11"><sup>11</sup></a> A team lead still spawns teammates and coordinates. But the teammates share two things: a <strong>task list</strong> they self-claim work from (file-locked to prevent two teammates grabbing the same item) and a <strong>mailbox</strong> they use to pass findings, raise blockers and challenge each other’s conclusions.</p>
+<p><strong>Table 2-6. Subagents versus agent teams</strong></p>
+<table>
+<thead>
+<tr><th>Aspect</th><th>Subagents</th><th>Agent teams</th></tr>
+</thead>
+<tbody>
+<tr><td>Communication</td><td>Report only to the parent</td><td>Teammates message each other directly</td></tr>
+<tr><td>Context</td><td>Fresh, isolated from the parent</td><td>Independent sessions; no shared history</td></tr>
+<tr><td>Coordination</td><td>Hierarchical, through the coordinator</td><td>Peer-to-peer over a shared task list</td></tr>
+<tr><td>Shared state</td><td>None</td><td>Shared task list and mailbox</td></tr>
+<tr><td>Token cost</td><td>Lower: results summarised back</td><td>Higher: each teammate is a full session</td></tr>
+<tr><td>Nesting</td><td>Up to five levels deep</td><td>No nested teams; one team per session</td></tr>
+</tbody>
+</table>
+<p>This does not soften the hub-and-spoke rule from earlier. <em>Within the coordinator-subagent model</em>, ad-hoc subagent-to-subagent channels remain wrong, because they dismantle the hub’s observability. Agent teams are a <em>different architecture</em> that builds the peer channel in deliberately. They restore observability through the shared task list and mailbox, which every teammate and the lead can see, rather than through the invisible side-conversation that ad-hoc peer messaging would create.</p>
+<p>Use subagents for focused delegation where only the result matters. Reserve teams for work that genuinely needs teammates to share findings, pursue competing hypotheses and self-coordinate. That costs more, because each teammate is a separate Claude instance.</p>
+<p><strong>Table 2-7. Agent-team selection</strong></p>
+<table>
+<thead>
+<tr><th>Choose teams when</th><th>Avoid teams when</th></tr>
+</thead>
+<tbody>
+<tr><td>Teammates need to challenge or share findings directly</td><td>The work is sequential</td></tr>
+<tr><td>Competing hypotheses should run in parallel</td><td>Several teammates would edit the same file</td></tr>
+<tr><td>A shared task list and mailbox improve coordination</td><td>A single coordinator can delegate focused subtasks</td></tr>
+<tr><td>The token cost of full sessions is acceptable</td><td>The task only needs one final result from each worker</td></tr>
+</tbody>
+</table>
+<p>Two cautions carry over from subagents and are just as easy to get wrong with teams. Teammates do <strong>not</strong> inherit the lead’s conversation history, so context still travels in the spawn prompt. And teammates are never spawned without your approval.</p>
+<div class="note info">
+<p>Agent teams are experimental at the time of writing and disabled by default. Do not treat them as the primary multi-agent pattern to study, because the durable judgement turns on subagents and the hub-and-spoke rule. Know how teams differ from subagents, but expect the testable core to live in the subagent model.</p>
+</div>
+<h2>Subagent Invocation and Context Isolation</h2>
+<p>The mechanics repay precision here. Now that you know when a subagent earns its place, this section answers three implementation questions: how it is invoked, what context it receives and how it differs from built-ins and forks. The single most important fact is that a subagent’s context does not inherit the parent’s conversation.</p>
+<p>Subagents are invoked through the <strong>Agent tool</strong>. Some surfaces still show the older <code>Task</code> name, including the initial tools list and permission-denial records.<a class="fnref" id="fnref6-12" href="#fn6-12"><sup>12</sup></a> Treat <code>Agent</code> and <code>Task</code> as the same mechanism when you see both names.</p>
+<p>For a coordinator to invoke subagents without a permission prompt, the Agent tool must be in the parent query’s <code>allowedTools</code>. That is the option on the coordinator’s top-level <code>query()</code> call, for example <code>["Read", "Grep", "Agent"]</code>. Omitting it routes the invocation to the permission callback or denies it.<a class="fnref" id="fnref6-13" href="#fn6-13"><sup>13</sup></a> Note that <code>allowedTools</code> is a parent-query option that auto-approves tools. It is different from the per-subagent <code>tools</code> field, which restricts what a subagent may use.</p>
+<p>The coordinator can invoke a subagent in two ways. It can do so <strong>automatically</strong>, by Claude matching the task to each subagent’s <code>description</code>, or <strong>explicitly</strong>, by naming the subagent in the prompt. A good <code>description</code> is what makes automatic delegation reliable.</p>
+<p><strong>Table 2-8. Subagent control surfaces</strong></p>
+<table>
+<thead>
+<tr><th>Surface</th><th>Set where</th><th>Controls</th><th>Mistake it prevents</th></tr>
+</thead>
+<tbody>
+<tr><td>Parent <code>allowedTools</code></td><td>Top-level coordinator <code>query()</code></td><td>Whether the coordinator may call the Agent tool without prompting</td><td>Assuming subagent invocation is auto-approved</td></tr>
+<tr><td>Subagent <code>tools</code></td><td><code>AgentDefinition</code> or subagent file</td><td>Which tools the subagent may use</td><td>Giving a specialist more tools than it needs</td></tr>
+<tr><td>Subagent <code>disallowedTools</code></td><td><code>AgentDefinition</code> or subagent file</td><td>Which inherited tools are removed</td><td>Leaving a dangerous inherited tool available</td></tr>
+<tr><td>Subagent <code>description</code></td><td><code>AgentDefinition</code> or subagent file</td><td>When automatic delegation should choose this agent</td><td>Expecting reliable auto-selection from a vague role</td></tr>
+</tbody>
+</table>
+<p>Programmatically, subagents are defined through the <code>agents</code> parameter, each entry an <code>AgentDefinition</code>.<a class="fnref" id="fnref6-14" href="#fn6-14"><sup>14</sup></a></p>
+<p><strong>Table 2-9. <code>AgentDefinition</code> fields</strong></p>
+<table>
+<thead>
+<tr><th>Field</th><th>Required</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>description</code></td><td>Yes</td><td>Natural-language “when to use this agent”; drives automatic delegation</td></tr>
+<tr><td><code>prompt</code></td><td>Yes</td><td>The subagent’s system prompt: role, behaviour, expertise</td></tr>
+<tr><td><code>tools</code></td><td>No</td><td>Allowlist of tool names; omit to inherit all parent tools</td></tr>
+<tr><td><code>disallowedTools</code></td><td>No</td><td>Remove specific tools; accepts MCP patterns such as <code>mcp__server</code> or <code>mcp__*</code></td></tr>
+<tr><td><code>model</code></td><td>No</td><td>Model override (alias such as <code>opus</code>/<code>sonnet</code>/<code>haiku</code>/<code>fable</code>/<code>inherit</code>, or full ID)</td></tr>
+<tr><td><code>skills</code></td><td>No</td><td>Skill names to preload into the subagent’s context</td></tr>
+<tr><td><code>memory</code></td><td>No</td><td>Memory source: <code>user</code>, <code>project</code> or <code>local</code></td></tr>
+<tr><td><code>mcpServers</code></td><td>No</td><td>MCP servers available to the subagent</td></tr>
+<tr><td><code>maxTurns</code>, <code>effort</code>, <code>background</code>, <code>permissionMode</code>, <code>initialPrompt</code></td><td>No</td><td>Turn cap, reasoning effort, non-blocking run, permission mode, automatic first turn</td></tr>
+</tbody>
+</table>
+<p>When both <code>tools</code> and <code>disallowedTools</code> are set, <code>disallowedTools</code> is applied first and <code>tools</code> is then resolved against what remains, so a tool named in both is removed. Subagents can also be defined as Markdown files with YAML frontmatter in <code>.claude/agents/</code>, loaded at startup. A programmatic definition takes precedence over a filesystem one of the same name.<a class="fnref" id="fnref6-15" href="#fn6-15"><sup>15</sup></a> The two required fields are the ones to commit to memory: without a <code>description</code> a subagent cannot be auto-delegated to, and without a <code>prompt</code> it has no role.</p>
+<p>Putting the pieces together, a coordinator defines the subagent in <code>agents</code> and lists <code>Agent</code> in its own <code>allowedTools</code> so it can delegate without a permission prompt:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="k">import</span> <span class="p">{</span> <span class="nx">query</span> <span class="p">}</span> <span class="k">from</span> <span class="s2">"@anthropic-ai/claude-agent-sdk"</span><span class="p">;</span>
+<span class="linenos"> 2 </span>
+<span class="linenos"> 3 </span><span class="k">for</span> <span class="k">await</span> <span class="p">(</span><span class="kd">const</span> <span class="nx">message</span> <span class="k">of</span> <span class="nx">query</span><span class="p">({</span>
+<span class="linenos"> 4 </span>  <span class="nx">prompt</span><span class="o">:</span> <span class="s2">"Review the changes in src/auth.ts and report any issues."</span><span class="p">,</span>
+<span class="linenos"> 5 </span>  <span class="nx">options</span><span class="o">:</span> <span class="p">{</span>
+<span class="linenos"> 6 </span>    <span class="c1">// "Agent" in allowedTools lets the coordinator invoke a subagent</span>
+<span class="linenos"> 7 </span>    <span class="c1">// without a permission prompt.</span>
+<span class="linenos"> 8 </span>    <span class="nx">allowedTools</span><span class="o">:</span> <span class="p">[</span><span class="s2">"Read"</span><span class="p">,</span> <span class="s2">"Grep"</span><span class="p">,</span> <span class="s2">"Glob"</span><span class="p">,</span> <span class="s2">"Agent"</span><span class="p">],</span>
+<span class="linenos"> 9 </span>    <span class="c1">// Define the subagent programmatically; the key is its name.</span>
+<span class="linenos">10 </span>    <span class="nx">agents</span><span class="o">:</span> <span class="p">{</span>
+<span class="linenos">11 </span>      <span class="s2">"code-reviewer"</span><span class="o">:</span> <span class="p">{</span>
+<span class="linenos">12 </span>        <span class="nx">description</span><span class="o">:</span> <span class="s2">"Reviews code for correctness and security issues"</span><span class="p">,</span> <span class="c1">// drives auto-delegation</span>
+<span class="linenos">13 </span>        <span class="nx">prompt</span><span class="o">:</span> <span class="s2">"You are a meticulous reviewer. Report each issue with file and line."</span><span class="p">,</span>
+<span class="linenos">14 </span>        <span class="nx">tools</span><span class="o">:</span> <span class="p">[</span><span class="s2">"Read"</span><span class="p">,</span> <span class="s2">"Grep"</span><span class="p">,</span> <span class="s2">"Glob"</span><span class="p">],</span> <span class="c1">// scoped: no Write, no Bash</span>
+<span class="linenos">15 </span>        <span class="nx">model</span><span class="o">:</span> <span class="s2">"haiku"</span><span class="p">,</span> <span class="c1">// cheaper model for a focused task</span>
+<span class="linenos">16 </span>      <span class="p">},</span>
+<span class="linenos">17 </span>    <span class="p">},</span>
+<span class="linenos">18 </span>  <span class="p">},</span>
+<span class="linenos">19 </span><span class="p">}))</span> <span class="p">{</span>
+<span class="linenos">20 </span>  <span class="k">if</span> <span class="p">(</span><span class="nx">message</span><span class="p">.</span><span class="kd">type</span> <span class="o">===</span> <span class="s2">"result"</span> <span class="o">&amp;&amp;</span> <span class="nx">message</span><span class="p">.</span><span class="nx">subtype</span> <span class="o">===</span> <span class="s2">"success"</span><span class="p">)</span> <span class="p">{</span>
+<span class="linenos">21 </span>    <span class="nx">console</span><span class="p">.</span><span class="nx">log</span><span class="p">(</span><span class="nx">message</span><span class="p">.</span><span class="nx">result</span><span class="p">);</span>
+<span class="linenos">22 </span>  <span class="p">}</span>
+<span class="linenos">23 </span><span class="p">}</span>
+</pre></figure>
+<p>Here the coordinator delegates <em>automatically</em>. Claude matches the review task to the <code>code-reviewer</code> <code>description</code> and spawns it with the scoped tools and cheaper model that the definition gives it. Naming the agent in the prompt would instead force the choice explicitly.</p>
+<h3>What a Subagent Inherits, Exactly</h3>
+<p>This is the heart of the section. A subagent’s context window <strong>starts fresh, but is not empty</strong>. It is fresh in that it does not contain the parent’s conversation. It is not empty in that the runtime gives it several things. Confusing “fresh” with “empty”, in either direction, produces wrong answers.<a class="fnref" id="fnref6-16" href="#fn6-16"><sup>16</sup></a></p>
+<p><strong>Table 2-10. Subagent context inheritance</strong></p>
+<table>
+<thead>
+<tr><th>The subagent receives</th><th>The subagent does not receive</th></tr>
+</thead>
+<tbody>
+<tr><td>Its own system prompt (<code>AgentDefinition.prompt</code>)</td><td>The parent’s conversation history or tool results</td></tr>
+<tr><td>The Agent tool’s prompt string (the delegation message)</td><td>The parent’s system prompt</td></tr>
+<tr><td>Project <code>CLAUDE.md</code> (when loaded via <code>settingSources</code>, the config-source setting)</td><td>Preloaded skill content, unless listed in <code>skills</code></td></tr>
+<tr><td>Tool definitions (inherited, or the subset in <code>tools</code>)</td><td>(nothing further)</td></tr>
+</tbody>
+</table>
+<p>The decisive consequence is that <strong>the only channel from parent to subagent is the Agent tool’s prompt string</strong>. Whatever the subagent needs must be placed directly in that prompt, whether file paths, error messages, prior findings or decisions so far. “Just spawn a subagent and it will know the context” is the most common wrong assumption in this area, because the subagent literally cannot see the parent’s history.</p>
+<p>The flip side is the benefit: the subagent’s own intermediate work stays inside it and only its final message returns. Subagents are independent with isolated context, so multiple can run <strong>in parallel</strong>, and independent subtasks then complete in the time of the slowest.<a class="fnref" id="fnref6-17" href="#fn6-17"><sup>17</sup></a> True parallelism comes from emitting several Agent tool calls in a <em>single</em> coordinator response. Issuing them one per turn across successive responses is serial delegation, not parallel execution.</p>
+<p><strong>Forking</strong> is a related mechanism (covered under session state) with a tested subtlety: permissions approved “for this session” do not carry across a fork. The safe assumption is that a fork or subagent starts without your prior grants unless something explicitly carries them over.</p>
+<p>Permission <em>mode</em>, by contrast, does carry. When the coordinator runs in a permissive mode, which means <code>bypassPermissions</code>, <code>acceptEdits</code> or the TypeScript <code>auto</code> classifier, every subagent inherits that mode and its own <code>permissionMode</code> cannot override it. Granting the coordinator broad autonomy therefore grants it to all of its subagents, with an explicit <code>ask</code> rule the only remaining brake. This propagation of mode is distinct from the in-session grants above, which do not survive a fork.</p>
+<p>One consequence bites under a permissive mode: <code>allowedTools</code> only <em>pre-approves</em> tools; it does not <em>restrict</em> them. A coordinator running under <code>bypassPermissions</code> with <code>allowedTools: ["Read"]</code> will still run <code>Bash</code> or <code>Write</code> if the model calls them, because bypass approves everything and the allowlist merely spares the approved ones a prompt. To actually block a tool, use <code>disallowedTools</code> or an explicit deny or <code>ask</code> rule. Those are evaluated <em>before</em> the permission mode and so hold even under <code>bypassPermissions</code>.<a class="fnref" id="fnref6-18" href="#fn6-18"><sup>18</sup></a></p>
+<p><strong>Table 2-11. Subagents, parallel calls and forks</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Starting context</th><th>Best use</th><th>Trap</th></tr>
+</thead>
+<tbody>
+<tr><td>Named subagent</td><td>Fresh context plus the delegation prompt</td><td>Clean, isolated specialist work</td><td>Assuming it can see the parent’s history</td></tr>
+<tr><td>Parallel subagent calls</td><td>Several fresh subagents spawned in one coordinator response</td><td>Independent subtasks that can run together</td><td>Issuing one Agent call per turn and calling it parallel</td></tr>
+<tr><td>Fork</td><td>Full copy of the parent conversation</td><td>Continuing from here on a separate line</td><td>Treating it like a clean isolated subtask</td></tr>
+</tbody>
+</table>
+<h3>Built-in Subagents, Forks and Nesting</h3>
+<p>Not every subagent is one you define. Claude Code ships <strong>built-in subagent types</strong> that it reaches for automatically, and their differences are exam-relevant.<a class="fnref" id="fnref6-19" href="#fn6-19"><sup>19</sup></a></p>
+<p><strong>Table 2-12. Built-in subagent types</strong></p>
+<table>
+<thead>
+<tr><th>Type</th><th>Model</th><th>Tools</th><th>Loads <code>CLAUDE.md</code>?</th></tr>
+</thead>
+<tbody>
+<tr><td>Explore</td><td>Haiku</td><td>Read-only</td><td>No</td></tr>
+<tr><td>Plan</td><td>Inherited</td><td>Read-only</td><td>No</td></tr>
+<tr><td>General-purpose</td><td>Inherited</td><td>All tools</td><td>Yes</td></tr>
+</tbody>
+</table>
+<p>The trap is the last column. <strong>Explore and Plan are the only subagents that skip the <code>CLAUDE.md</code> hierarchy</strong> (and the git-status snapshot), and this is hardcoded, not a frontmatter setting. A project whose conventions live entirely in <code>CLAUDE.md</code> therefore cannot rely on a fast Explore pass to honour them, because that pass never sees them. Work that must obey project rules belongs in a general-purpose or custom subagent, all of which load <code>CLAUDE.md</code>. Explore defaults to Haiku for cheap, fast search, while the others inherit the main conversation’s model unless their definition overrides it.</p>
+<p>The <code>model</code> field is where a coordinator matches capability to cost per role. The default for agentic work is Sonnet. Opus is worth its price for complex reasoning and long-context tasks, and Haiku is the choice for speed-critical, high-volume classification, which is precisely why Explore runs on it. The standard multi-agent split follows from this: a more capable lead, Opus or Sonnet, coordinating cheaper Haiku or Sonnet workers. Using the most powerful model for every role is an over-engineering trap worth avoiding.<a class="fnref" id="fnref6-20" href="#fn6-20"><sup>20</sup></a></p>
+<p>A <strong>fork</strong> is a different kind of spawn, and the contrast with a named subagent is precisely tested. A named subagent starts <em>fresh</em>: it has its own system prompt and the delegation message, with no parent history. A fork starts <em>full</em>: it inherits the entire parent conversation, along with the system prompt, tools and model, then continues independently. That makes a fork the tool for “carry on from exactly here on a separate line”, and a named subagent the tool for “do a clean, isolated subtask”. Forking returns under session state. The point here is that fresh-context and conversation-inheriting spawns are two distinct mechanisms, and “spawn a subagent to continue with full context” conflates them.</p>
+<p>A fork replays the same prefix, so it also shares the parent’s prompt cache (prompt caching, <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>). That makes it cheaper to spin up than a named subagent, which builds its own. A fork cannot itself fork, though it can spawn other subagent types.<a class="fnref" id="fnref6-21" href="#fn6-21"><sup>21</sup></a></p>
+<p>Finally, subagents can spawn their own subagents, but only to a <strong>fixed maximum depth of five levels</strong>. At the deepest level the Agent tool is simply not provided, so over-deep orchestration fails quietly rather than raising an error. A design that assumes unbounded nesting is wrong by construction.</p>
+<h2>Multi-Step Workflows: Enforcement and Handoff</h2>
+<p>When an order of operations matters, and especially when getting it wrong has real consequences, the architect’s job is to make the order hold.</p>
+<p>One principle governs all of it: <strong>when a step must happen, you enforce it in code, not by asking the model to remember.</strong> A prompt instruction is <em>probabilistic</em>; it influences behaviour but does not guarantee it. An exact check can reject an action that violates its predicate, provided it uses trusted state and every execution path passes the check.</p>
+<p>There is a verbal tell worth listening for. Where a requirement is phrased as “guarantee”, “must never” or “always”, it calls for deterministic enforcement: a hook in Claude Code, or programmatic logic in an API integration, never a better prompt or a few-shot example. Where a guarantee is required, a prompt-based answer is wrong by construction.</p>
+<p>The canonical pattern is the <strong>prerequisite gate</strong>: a check in front of a sensitive action that blocks it unless a required prior step has occurred. The canonical example is the refund that must not issue until identity is verified. The wrong design states this in the system prompt and hopes. The right design intercepts the refund and refuses it unless verification is present. In Claude Code, that is a <code>PreToolUse</code> hook (the example under <em>Hooks for Deterministic Enforcement</em>). On the raw API, it is ordinary code in your loop that checks application state before executing the model’s refund request. The mechanism differs by layer, but the shape and reasoning are identical: an action guarded by a programmatic check of its precondition that cannot be talked out of its decision.</p>
+<p>A workflow does not always complete inside the agent; sometimes it must hand off. A handoff should carry <em>structured</em> context rather than a raw transcript the recipient must reconstruct: what was attempted, what is known, and what remains undecided and why. The handoff to a human deserves its own rules, because the <em>triggers</em> for escalation are where the judgement sits.</p>
+<p><strong>Table 2-13. Human escalation triggers</strong></p>
+<table>
+<thead>
+<tr><th>Trigger</th><th>Escalate?</th><th>Reason</th></tr>
+</thead>
+<tbody>
+<tr><td>Explicit human request</td><td>Yes</td><td>The user asked for a person, so do not attempt further resolution first</td></tr>
+<tr><td>Policy gap</td><td>Yes</td><td>The case falls outside policy and needs human judgement</td></tr>
+<tr><td>Genuinely stuck agent</td><td>Yes</td><td>Retries and tools are exhausted</td></tr>
+<tr><td>Negative sentiment alone</td><td>No</td><td>An angry customer with an in-policy problem should still be helped</td></tr>
+<tr><td>Task complexity alone</td><td>No</td><td>Complexity is not a handoff reason if the agent has the tools and policy to solve it</td></tr>
+<tr><td>Unvalidated model confidence score alone</td><td>No</td><td>The score has not been shown to predict accuracy for the task</td></tr>
+<tr><td>Calibrated quality signal below an agreed threshold</td><td>According to the validated routing policy</td><td>Directs review attention without replacing mandatory approval or explicit handoff conditions</td></tr>
+</tbody>
+</table>
+<div class="note warning">
+<p>Honour explicit handoff and policy conditions. Sentiment alone and unvalidated confidence are not substitutes. A score can support review routing after calibration against labelled outcomes; <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> develops that distinction. Even a well-calibrated score cannot waive a required approval.</p>
+</div>
+<h2>Hooks for Deterministic Enforcement</h2>
+<p>In Claude Code, the primary mechanism for this enforcement is the <strong>hook</strong>. A hook is a handler that runs your code at a defined moment in the agent’s lifecycle, such as before a tool executes, after it succeeds or when the session starts, and it can allow, block or rewrite what happens. The hook provides an execution point; the guarantee depends on the check it runs and the paths it covers. Hooks are the concrete Claude Code example of the prerequisite-gate rule from the previous section.</p>
+<p>Hooks are a feature of the Claude Code and Agent SDK harness; they do not exist in the bare Messages API. A guarantee asked for <em>in a Claude Code context</em> is a hook, while the same guarantee in a <em>raw API integration</em> is programmatic logic in your own loop. Read the tables below as enforcement selection aids, not as a vocabulary list.</p>
+<h3>Hook Events</h3>
+<p>Hooks fire on more than thirty events, but the agentic-loop events are where enforcement happens and where attention belongs.<a class="fnref" id="fnref6-22" href="#fn6-22"><sup>22</sup></a> The casing is exact.</p>
+<p><strong>Table 2-14. The agentic-loop hook events</strong></p>
+<table>
+<thead>
+<tr><th>Event</th><th>When it fires</th><th>Can it block?</th></tr>
+</thead>
+<tbody>
+<tr><td><code>PreToolUse</code></td><td>Before a tool executes</td><td>Yes: deny, modify input or auto-approve</td></tr>
+<tr><td><code>PermissionRequest</code></td><td>When a permission dialogue would appear</td><td>Yes</td></tr>
+<tr><td><code>PermissionDenied</code></td><td>When a tool is denied by the auto-mode classifier</td><td>No (can request a retry via JSON)</td></tr>
+<tr><td><code>PostToolUse</code></td><td>After a tool succeeds</td><td>No: the tool has already run; can replace output</td></tr>
+<tr><td><code>PostToolUseFailure</code></td><td>After a tool fails</td><td>No</td></tr>
+<tr><td><code>PostToolBatch</code></td><td>After a batch of parallel tool calls resolves</td><td>Yes</td></tr>
+</tbody>
+</table>
+<p>The key asymmetry is that <code>PreToolUse</code> fires <em>before</em> the action and can block it, whereas <code>PostToolUse</code> fires <em>after</em> and cannot block, though it can transform what the model sees. The loop events are not the only ones. Hooks also fire around the session, the turn, subagents and compaction, and it is worth recognising the names and when each lands.</p>
+<p><strong>Table 2-15. Hook events beyond the agentic loop</strong></p>
+<table>
+<thead>
+<tr><th>Stage</th><th>Events</th><th>When they fire</th></tr>
+</thead>
+<tbody>
+<tr><td>Session</td><td><code>SessionStart</code>, <code>SessionEnd</code></td><td>A session begins; a session ends</td></tr>
+<tr><td>Turn</td><td><code>UserPromptSubmit</code>, <code>Stop</code></td><td>A user prompt is submitted; the agent finishes responding</td></tr>
+<tr><td>Subagent</td><td><code>SubagentStart</code>, <code>SubagentStop</code></td><td>A subagent is spawned; a subagent completes</td></tr>
+<tr><td>Compaction</td><td><code>PreCompact</code>, <code>PostCompact</code></td><td>Before and after context compaction (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>)</td></tr>
+</tbody>
+</table>
+<h3>Hook Types and Exit Codes</h3>
+<p>Not every hook is a shell script, and this is where a careful trap lies.<a class="fnref" id="fnref6-23" href="#fn6-23"><sup>23</sup></a> The five hook types differ in what they execute. The transport alone does not establish whether the decision is deterministic.</p>
+<p><strong>Table 2-16. The five hook types</strong></p>
+<table>
+<thead>
+<tr><th>Type</th><th>Executes</th><th>Decision basis</th><th>Typical use</th></tr>
+</thead>
+<tbody>
+<tr><td><code>command</code></td><td>A shell command or executable</td><td>Depends on implementation</td><td>Policy enforcement, normalisation, blocking</td></tr>
+<tr><td><code>http</code></td><td>An HTTP POST to a URL</td><td>Depends on implementation</td><td>External validation services, rate limiting</td></tr>
+<tr><td><code>mcp_tool</code></td><td>A tool on a configured MCP server</td><td>Depends on implementation</td><td>Security scanning, external checks</td></tr>
+<tr><td><code>prompt</code></td><td>A prompt run through an LLM</td><td>Model judgement</td><td>Nuanced judgement calls</td></tr>
+<tr><td><code>agent</code></td><td>A spawned subagent that evaluates</td><td>Model judgement</td><td>Complex evaluations</td></tr>
+</tbody>
+</table>
+<p>A <code>command</code>, <code>http</code> or <code>mcp_tool</code> hook can run an exact check or call a probabilistic detector. The <code>prompt</code> and <code>agent</code> types explicitly involve model judgement. For a mandatory predicate such as a verified customer identity, inspect authoritative application state before execution; do not ask a model whether the prerequisite probably occurred.</p>
+<p><code>PreToolUse</code>, the gatekeeper, has several options in its JSON output. It can deny a call, auto-approve it, rewrite its input before it runs, defer to later hooks, inject context or stay silent. It does this through a <code>permissionDecision</code> of <code>allow</code>/<code>deny</code>/<code>ask</code>/<code>defer</code>, plus optional <code>updatedInput</code> and <code>additionalContext</code>.<a class="fnref" id="fnref6-24" href="#fn6-24"><sup>24</sup></a></p>
+<p><code>PostToolUse</code>, the normaliser, cannot block but can replace the output (<code>updatedToolOutput</code>) or annotate it. That makes it the right tool for redacting secrets, trimming verbose output or normalising inconsistent formats before data enters the context.<a class="fnref" id="fnref6-25" href="#fn6-25"><sup>25</sup></a></p>
+<p>The exit-code semantics of <code>command</code> hooks hold a classic trap.<a class="fnref" id="fnref6-26" href="#fn6-26"><sup>26</sup></a></p>
+<p><strong>Table 2-17. Command hook exit codes</strong></p>
+<table>
+<thead>
+<tr><th>Exit code</th><th>Effect</th><th>Design risk</th></tr>
+</thead>
+<tbody>
+<tr><td><code>0</code></td><td>Succeeds; stdout is parsed for JSON</td><td>A <code>deny</code> decision can still block if returned in JSON</td></tr>
+<tr><td><code>2</code></td><td>Blocking error; stderr is returned to the model</td><td>Use this when the exit code itself should block</td></tr>
+<tr><td>Any other code, including <code>1</code></td><td>Non-blocking; the action proceeds</td><td><code>exit 1</code> feels like failure but does not block</td></tr>
+</tbody>
+</table>
+<p>A hook that means to block but exits <code>1</code> will let the action through. Prefer an explicit JSON <code>deny</code> for policy gates, because the decision is then visible in the hook output rather than hidden in shell-exit convention.</p>
+<h3>A Refund Prerequisite Gate</h3>
+<p>The prerequisite gate must check successful verification for the current customer and action. Searching a transcript for <code>get_customer</code> proves only that the string appears. It does not prove that the call succeeded, verified identity or concerned this customer.</p>
+<p>The following pseudocode specifies the application contract, not an SDK implementation. The value <code>trusted_request</code> comes from authenticated application state, and <code>verification_store</code> is writable only by the identity-verification service. The check and refund execution must share a protected transaction or equivalent authorisation boundary so that state cannot change between them.</p>
+<figure class="code"><pre><span></span><span class="linenos">1 </span>before_refund(proposed_call, trusted_request):
+<span class="linenos">2 </span>    evidence = verification_store.lookup(
+<span class="linenos">3 </span>        trusted_request.session_id, trusted_request.customer_id)
+<span class="linenos">4 </span>    if evidence is unavailable, expired or not successfully verified:
+<span class="linenos">5 </span>        deny
+<span class="linenos">6 </span>    if proposed_call.customer_id != trusted_request.customer_id:
+<span class="linenos">7 </span>        deny
+<span class="linenos">8 </span>    permit this refund through the protected execution boundary
+</pre></figure>
+<p>A <code>PreToolUse</code> hook can invoke this policy check before the refund tool runs and return a denial when it fails.<a class="fnref" id="fnref6-27" href="#fn6-27"><sup>27</sup></a> The refund service must enforce the same requirement if other callers can reach it. Missing state and service errors must deny or defer the action; a generic hook error must not be mistaken for a blocking decision. This guarantees the stated prerequisite on covered paths, not the correctness of unrelated refund policies.</p>
+<h2>Task Decomposition</h2>
+<h3>Workflows and Agents</h3>
+<p>Two architectural shapes underlie every decomposition. A <strong>workflow</strong> orchestrates Claude and tools through predefined code paths. An <strong>agent</strong> lets the model dynamically direct its own process and tool use.</p>
+<p>The trade-off is one this book returns to. Workflows are more predictable and reliable, with a higher completion rate and more controllable cost, because the path is fixed in advance. Agents are more flexible and handle open-ended problems, at the cost of lower completion rates and less predictable cost.</p>
+<p>Anthropic names five canonical workflow patterns.<a class="fnref" id="fnref6-28" href="#fn6-28"><sup>28</sup></a></p>
+<p><strong>Table 2-18. Workflow patterns and traps</strong></p>
+<table>
+<thead>
+<tr><th>Pattern</th><th>Shape</th><th>Use when</th><th>Design risk</th></tr>
+</thead>
+<tbody>
+<tr><td>Prompt chaining</td><td>Fixed sequence of calls</td><td>The same steps happen for every input</td><td>Treating it as an API <code>chain</code> parameter</td></tr>
+<tr><td>Routing</td><td>Classify, then dispatch</td><td>Inputs fit known categories</td><td>Running every route every time</td></tr>
+<tr><td>Parallelisation</td><td>Split independent work or vote across runs</td><td>Subtasks do not depend on each other</td><td>Parallelising same-file or sequential work</td></tr>
+<tr><td>Orchestrator-workers</td><td>Coordinator decomposes at runtime</td><td>The plan depends on the request</td><td>Using a fixed pipeline for open-ended research</td></tr>
+<tr><td>Evaluator-optimiser</td><td>Generate, critique, revise</td><td>A quality criterion can drive iteration</td><td>Letting the loop run without a stop condition</td></tr>
+</tbody>
+</table>
+<p>The evaluator-optimiser pattern hides a trap that the table’s “no stop condition” warning does not name. The evaluator must be a <em>separate</em> agent, a fresh session or a distinct subagent, not the generator grading its own work. A model asked to judge its own output systematically inflates the score, because the reasoning that produced the work biases it towards approval. Calibrating an independent evaluator is far more tractable than making a generator honestly critical of itself.<a class="fnref" id="fnref6-29" href="#fn6-29"><sup>29</sup></a></p>
+<p>The two strategies below are instances of this set. Prompt chaining is the first pattern, dynamic decomposition is orchestrator-workers, and the per-file-plus-integration review further down is parallelisation followed by synthesis.</p>
+<h3>Chaining and Dynamic Decomposition</h3>
+<p>A task too large for one pass must be broken into steps, and the decision that matters is <em>who</em> decides the steps: the application or the model.</p>
+<p><strong>Prompt chaining</strong> is a fixed sequential pipeline whose steps are defined in advance at the application level. Each step is a separate API call, and the orchestrating code controls the sequence. It is an application pattern, not an API feature: there is no <code>chain</code> parameter, simply sequential Messages calls where call N’s output feeds call N+1.</p>
+<p><strong>Dynamic decomposition</strong> lets the coordinator determine steps at runtime from intermediate findings, so the plan emerges from the analysis.</p>
+<p>Neither is better. The deciding question is whether the workflow is the same regardless of input (chaining) or depends on the specific request (dynamic).</p>
+<p>Chaining buys two things:</p>
+<ul>
+<li><strong>Intermediate inspection.</strong> Each step is a separate call you can log, evaluate or branch on.</li>
+<li><strong>Pipeline enforcement.</strong> The application guarantees the sequence rather than trusting the model.</li>
+</ul>
+<p>So “we need to audit each step before proceeding” points at chaining, while “research a topic and produce a cited report” points at dynamic decomposition.</p>
+<p>A related failure mode is <strong>attention dilution</strong>. Asking the model to review an entire large codebase in one pass spreads attention thinly and misses issues. The fix is <em>decomposition, not a bigger context window</em>: a million-token window holding a million tokens of code still dilutes attention. Break the review into <strong>per-file local passes</strong> (focused analysis, one call or subagent per file) plus a separate <strong>integration pass</strong> that synthesises the per-file findings and catches cross-file issues no single-file pass can see.</p>
+<p>Sometimes a decomposition outgrows what one conversation can coordinate, as in a many-file audit, a large migration or a research question whose sources must be cross-checked. In those cases, Claude Code <strong>dynamic workflows</strong> move the plan itself into code. The orchestration is a JavaScript script that a runtime executes. The loop, the branching and the intermediate results live in script variables rather than the coordinator’s context window, so only the final answer returns to it.</p>
+<p>This is the plan-in-code counterpart to the coordinator’s plan-in-context. It is the same chaining-versus-dynamic judgement one layer up: who holds the plan, the model turn by turn or the script. A single run is bounded, at up to sixteen agents at once and a thousand in total, which caps the cost of a runaway orchestration.<a class="fnref" id="fnref6-30" href="#fn6-30"><sup>30</sup></a></p>
+<h2>Session State, Resumption and Forking</h2>
+<p>An agent’s work rarely fits one sitting, and managing continuity is the last piece of the domain. It rests on the same fact as the loop: the API is stateless. Sessions are therefore not an API feature but something the harness provides on top, by replaying locally stored conversation history.</p>
+<p>Resumption comes in several forms:</p>
+<ul>
+<li><code>--continue</code> resumes the most recent session in the directory.</li>
+<li><code>--resume</code> opens a picker or takes a name or session ID.</li>
+<li><code>--from-pr</code> resumes a pull request’s session.</li>
+</ul>
+<p>Sessions created headlessly (<code>claude -p</code>) or through the SDK do not appear in the picker but are resumable by session ID, which matters for CI (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>).<a class="fnref" id="fnref6-31" href="#fn6-31"><sup>31</sup></a></p>
+<p><strong>Forking</strong> copies the conversation so far and continues in the copy (<code>/branch</code>, or <code>--fork-session</code>), leaving the original intact. This is useful for exploring a branch without disturbing the main line. As noted earlier, in-session permission approvals do not carry across a fork.<a class="fnref" id="fnref6-32" href="#fn6-32"><sup>32</sup></a></p>
+<p>Subagents are resumable too, not just the main conversation. A completed subagent’s Agent-tool result carries an <code>agentId</code>. Capturing it alongside the parent’s session ID lets you resume that subagent with its full transcript rather than spawning a fresh one and re-explaining, though only within the same session. The built-in Explore and Plan subagents are the exception: they are one-shot and return no <code>agentId</code>. Subagent transcripts are stored separately from the parent’s, so they survive the parent’s compaction (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>).<a class="fnref" id="fnref6-33" href="#fn6-33"><sup>33</sup></a></p>
+<div class="note warning">
+<p>The central pitfall is <strong>stale context</strong>. If Claude analysed a file in a previous session and the file has since been edited, resuming means its context holds the old version, and it will reason from a stale snapshot. Match the strategy to how stale the context is. <strong>Resume and inform</strong> when the session is still useful but some files changed. <strong>Start fresh with a summary</strong> when the old context is likely to mislead. The wrong absolutes are “always resume”, “always start fresh” and “the old file reads are still true”.</p>
+</div>
+<h2>Summary</h2>
+<ul>
+<li><strong>The application owns the client-tool loop.</strong> Send the conversation, inspect <code>stop_reason</code>, execute authorised client-tool requests and return their results. Each result identifies its matching tool-use block; preserve the assistant response and return parallel results together in a user message.</li>
+<li><strong>Leaving the tool loop does not establish success.</strong> <code>end_turn</code>, <code>max_tokens</code>, <code>refusal</code>, <code>stop_sequence</code>, <code>pause_turn</code> and context exhaustion require distinct handling. Resume paused server-tool work appropriately; truncation needs recovery. Natural-language completion signals and iteration caps cannot substitute for the structured response contract.</li>
+<li><strong>Call selection and completion are different controls.</strong> <code>tool_choice</code> offers <code>auto</code>, <code>none</code>, <code>any</code> and a named <code>tool</code>. Where supported, forced selection guarantees a request, not correct execution; model and thinking compatibility must be checked before relying on it.</li>
+<li><strong>The SDK owns mechanics that callers must still observe.</strong> Its runtime handles the loop and tool-result bookkeeping. Inspect <code>ResultMessage.subtype</code>, consume the stream to completion and distinguish success from budget exhaustion or execution failure.</li>
+<li><strong>Coordinator-subagent orchestration needs explicit contracts.</strong> In a hub-and-spoke design, the coordinator delegates, tracks progress and aggregates results. Pass source-attributed context, preserve conflicts and scope tools to each subtask; delegation earns its cost through isolation, specialisation or useful parallelism.</li>
+<li><strong>Agent teams are a distinct coordination choice.</strong> Teams support peer communication and shared work, unlike coordinator-mediated subagents. Experimental at the time of writing, they suit tasks requiring discussion between workers, with additional coordination and token costs that need justification.</li>
+<li><strong>Context inheritance depends on the spawn shape.</strong> Fresh subagents need explicit task context; Explore and Plan omit <code>CLAUDE.md</code>, while a conversation fork inherits history. Provide essential evidence and verify the chosen model, tool set and nesting limits rather than assuming uniform inheritance.</li>
+<li><strong>Mandatory workflow order needs an action-boundary gate.</strong> Check prerequisites against trusted state before consequential execution. Human handoff should preserve identity, findings and recommended actions; an explicit request, policy condition or stuck workflow must not disappear inside an optimistic continuation.</li>
+<li><strong>Hooks enforce only the checks they implement.</strong> <code>PreToolUse</code> can deny before execution; <code>PostToolUse</code> cannot undo a completed action. Test missing state, service failure and alternative paths; a model-backed judgement remains fallible even when invoked by code.</li>
+<li><strong>Normalisation belongs at the tool-result boundary.</strong> Convert supported formats before they enter the model’s working context and reject representations the conversion cannot handle. Repeatable transformation establishes consistent representation, not the truth of the source value or universal format coverage.</li>
+<li><strong>Decomposition follows dependency and predictability.</strong> Use fixed chaining for known stages and dynamic delegation for open-ended work. Large reviews need scoped passes plus integration; move orchestration state into a script when coordinating it inside one conversation becomes unwieldy.</li>
+<li><strong>Session continuity requires a freshness decision.</strong> Resumption reuses recorded history, while a fork explores a separate continuation. Recheck changed files and permissions; retain useful context with an update or start from a verified summary when old observations would mislead.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> turns to the descriptions, schemas, errors and MCP boundaries that make the tools inside these loops reliable.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Write the loop-termination condition in one line, and explain why terminating on <code>end_turn</code> specifically is incorrect.</strong> Name two non-<code>tool_use</code> exit values it would mishandle.</li>
+<li><strong>A teammate’s agent stops as soon as the model’s reply contains “done”.</strong> Identify the anti-pattern, describe a concrete failure and state the fix.</li>
+<li><strong>A turn must call the <code>extract_invoice</code> tool and no other.</strong> Which <code>tool_choice</code> value achieves this, and why is <code>any</code> insufficient?</li>
+<li><strong>State the hub-and-spoke rule and explain what breaks if two subagents exchange findings directly.</strong> Name two coordinator responsibilities such a shortcut undermines.</li>
+<li><strong>A research subagent finds 47 per cent in one source and 39 per cent in another.</strong> Describe the correct handling and two incorrect handlings that count as anti-patterns.</li>
+<li><strong>List everything a subagent’s context contains the moment it starts, and explain why “just spawn it and it will know the context” is wrong.</strong> Which two built-in subagent types skip <code>CLAUDE.md</code>, and why does that matter for a convention-heavy project?</li>
+<li><strong>How does a fork differ from a fresh named subagent?</strong> When would you choose an agent team over subagents, and why is direct teammate messaging not a violation of the hub-and-spoke rule?</li>
+<li><strong>A customer asks for a person; another customer is angry but their request is within policy; a third case falls outside policy.</strong> Which ones escalate, and why?</li>
+<li><strong>A refund must never be issued before identity verification in a Claude Code system.</strong> Give the correct mechanism, and explain why a strong system-prompt instruction and a <code>prompt</code>-type hook are both wrong.</li>
+<li><strong>A <code>command</code> hook author ends a blocking script with <code>exit 1</code>.</strong> What actually happens, and what should they have done?</li>
+<li><strong>An architect proposes fixing missed bugs in a large-codebase review by switching to a larger context window.</strong> Explain why this does not address attention dilution and give the correct fix.</li>
+<li><strong>A developer resumes yesterday’s session after a colleague rewrote two of the files involved.</strong> Describe the stale-context risk and the two strategies for handling it.</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn6-1">Anthropic’s tool-use documentation sets out the agentic loop, the stateless tool-use contract and how the model emits a structured request the application executes. https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works <a class="back" href="#fnref6-1">↩︎</a></li>
+<li id="fn6-2">Anthropic’s tool-use documentation specifies that tool outputs are returned as <code>tool_result</code> blocks in a user message, one per <code>tool_use</code> block. https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works <a class="back" href="#fnref6-2">↩︎</a></li>
+<li id="fn6-3">Anthropic’s stop-reason guidance describes the <code>stop_reason</code> values and the rule of continuing the loop while the value is <code>tool_use</code>. https://platform.claude.com/docs/en/api/handling-stop-reasons <a class="back" href="#fnref6-3">↩︎</a></li>
+<li id="fn6-4">Anthropic’s stop-reason guidance documents <code>pause_turn</code> for the server-side tool loop and <code>model_context_window_exceeded</code> as a truncation case, with the re-send pattern for resuming. https://platform.claude.com/docs/en/api/handling-stop-reasons <a class="back" href="#fnref6-4">↩︎</a></li>
+<li id="fn6-5">Anthropic’s refusals documentation notes that a safety refusal returns as a successful HTTP 200 response carrying <code>stop_reason: "refusal"</code>, and that continuing after one requires resetting or amending the conversation rather than re-sending it unchanged. https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback <a class="back" href="#fnref6-5">↩︎</a></li>
+<li id="fn6-6">Anthropic’s tool-definition documentation lists the four <code>tool_choice</code> forms (<code>auto</code>, <code>none</code>, <code>any</code>, <code>tool</code>) and what each permits. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref6-6">↩︎</a></li>
+<li id="fn6-7">Anthropic’s tool-use documentation distinguishes <code>tool_choice</code> as a hard guarantee from a system-prompt instruction, which only nudges tool-calling behaviour. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref6-7">↩︎</a></li>
+<li id="fn6-8">Anthropic’s Agent SDK documentation shows the <code>query()</code> streaming pattern: the SDK runs the agent loop internally and yields a message stream ending in a <code>ResultMessage</code> whose <code>subtype</code> records why the loop stopped, with a note to iterate the stream to completion because trailing events can follow the result. https://code.claude.com/docs/en/agent-sdk/agent-loop <a class="back" href="#fnref6-8">↩︎</a></li>
+<li id="fn6-9">Anthropic’s Agent SDK documentation describes how one turn may carry several tool requests, with read-only tools run concurrently and state-modifying ones serialised. https://code.claude.com/docs/en/agent-sdk/agent-loop <a class="back" href="#fnref6-9">↩︎</a></li>
+<li id="fn6-10">Anthropic’s multi-agent research write-up reports that agents use roughly four times the tokens of a chat interaction and multi-agent systems around fifteen times, so the architecture must justify the cost. https://www.anthropic.com/engineering/multi-agent-research-system <a class="back" href="#fnref6-10">↩︎</a></li>
+<li id="fn6-11">Anthropic’s agent-teams documentation describes the experimental multi-session model in which a team lead spawns peer teammates that run as independent sessions, communicate directly via a mailbox and self-claim work from a shared, file-locked task list, contrasting it with subagents that only report back to the caller. https://code.claude.com/docs/en/agent-teams <a class="back" href="#fnref6-11">↩︎</a></li>
+<li id="fn6-12">Anthropic’s SDK subagents documentation records the rename of the <code>Task</code> tool to <code>Agent</code>, noting that <code>Task</code> still appears in the init tools list and permission-denial records. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-12">↩︎</a></li>
+<li id="fn6-13">Anthropic’s SDK subagents documentation explains that <code>Agent</code> must be in the parent query’s <code>allowedTools</code> to auto-approve subagent invocation, otherwise the call falls through to the permission callback or is denied. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-13">↩︎</a></li>
+<li id="fn6-14">Anthropic’s SDK subagents documentation lists the <code>AgentDefinition</code> fields and marks <code>description</code> and <code>prompt</code> as the only required ones. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-14">↩︎</a></li>
+<li id="fn6-15">Anthropic’s SDK subagents documentation notes that subagents can be defined as files in <code>.claude/agents/</code> and that programmatic definitions take precedence over filesystem ones of the same name. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-15">↩︎</a></li>
+<li id="fn6-16">Anthropic’s SDK subagents documentation describes a subagent’s context as fresh but not empty, tabulating what it does and does not receive from the parent. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-16">↩︎</a></li>
+<li id="fn6-17">Anthropic’s SDK subagents documentation states that multiple subagents can run concurrently, so independent subtasks finish in the time of the slowest. https://code.claude.com/docs/en/agent-sdk/subagents <a class="back" href="#fnref6-17">↩︎</a></li>
+<li id="fn6-18">Anthropic’s Agent SDK permissions documentation sets out the evaluation order (hooks, deny rules, ask rules, permission mode, allow rules, <code>canUseTool</code>), from which it follows that <code>allowedTools</code> pre-approves rather than restricts, and that deny and ask rules, evaluated before the mode, hold even under <code>bypassPermissions</code>. https://code.claude.com/docs/en/agent-sdk/permissions <a class="back" href="#fnref6-18">↩︎</a></li>
+<li id="fn6-19">Anthropic’s subagents documentation lists the built-in subagent types (Explore on Haiku and Plan, both read-only, plus general-purpose with all tools), notes that Explore and Plan are the only subagents that skip the <code>CLAUDE.md</code> hierarchy and git status, describes forks as subagents that inherit the full parent conversation, and fixes the maximum nesting depth at five levels. https://code.claude.com/docs/en/sub-agents <a class="back" href="#fnref6-19">↩︎</a></li>
+<li id="fn6-20">Anthropic’s model documentation positions Sonnet as the balanced default for agentic work, Opus for the most complex reasoning and long-context tasks and Haiku for low-latency, high-volume work; the multi-agent research write-up describes an Opus lead coordinating Sonnet subagents. https://platform.claude.com/docs/en/about-claude/models <a class="back" href="#fnref6-20">↩︎</a></li>
+<li id="fn6-21">Anthropic’s subagents documentation describes forks, which reuse the parent’s cached prefix and cannot themselves fork, while still being able to spawn other subagent types. https://code.claude.com/docs/en/sub-agents <a class="back" href="#fnref6-21">↩︎</a></li>
+<li id="fn6-22">Anthropic’s Claude Code hooks reference lists the hook events and when each fires. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-22">↩︎</a></li>
+<li id="fn6-23">Anthropic’s Claude Code hooks reference describes the five hook types, with only the <code>prompt</code> and <code>agent</code> types invoking a Claude model. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-23">↩︎</a></li>
+<li id="fn6-24">Anthropic’s Claude Code hooks reference documents the <code>PreToolUse</code> <code>permissionDecision</code> values (<code>allow</code>/<code>deny</code>/<code>ask</code>/<code>defer</code>) along with <code>updatedInput</code> and <code>additionalContext</code>. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-24">↩︎</a></li>
+<li id="fn6-25">Anthropic’s Claude Code hooks reference documents the <code>PostToolUse</code> <code>updatedToolOutput</code> field for replacing tool output before the model sees it. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-25">↩︎</a></li>
+<li id="fn6-26">Anthropic’s Claude Code hooks reference sets out the exit-code semantics: <code>0</code> succeeds, <code>2</code> blocks and other codes (including <code>1</code>) are non-blocking. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-26">↩︎</a></li>
+<li id="fn6-27">Anthropic’s Claude Code hooks reference documents the JSON object hooks receive on standard input, including <code>session_id</code>, <code>transcript_path</code>, <code>cwd</code>, <code>hook_event_name</code> and the event-specific <code>tool_name</code> and <code>tool_input</code> fields. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref6-27">↩︎</a></li>
+<li id="fn6-28">Anthropic’s <em>Building effective agents</em> distinguishes workflows (LLMs and tools orchestrated through predefined code paths) from agents (the model dynamically directing its own process and tool use), and sets out five workflow patterns: prompt chaining, routing, parallelisation (sectioning and voting), orchestrator-workers and evaluator-optimiser. https://www.anthropic.com/engineering/building-effective-agents <a class="back" href="#fnref6-28">↩︎</a></li>
+<li id="fn6-29">Anthropic’s harness-design guidance observes that agents asked to grade their own output tend to praise it regardless of quality, so honest assessment requires separating the generator from the evaluator. https://www.anthropic.com/engineering/harness-design-long-running-apps <a class="back" href="#fnref6-29">↩︎</a></li>
+<li id="fn6-30">Anthropic’s Claude Code workflows documentation describes dynamic workflows as JavaScript scripts a runtime executes to orchestrate subagents at scale, holding the plan and intermediate results in script variables, and bounds a run at sixteen concurrent and a thousand total agents. https://code.claude.com/docs/en/workflows <a class="back" href="#fnref6-30">↩︎</a></li>
+<li id="fn6-31">Anthropic’s Claude Code sessions documentation describes <code>--continue</code>, <code>--resume</code>, <code>--from-pr</code> and that headless or SDK sessions are resumable by session ID though they do not appear in the picker. https://code.claude.com/docs/en/sessions <a class="back" href="#fnref6-31">↩︎</a></li>
+<li id="fn6-32">Anthropic’s Claude Code sessions documentation describes forking with <code>/branch</code> and <code>--fork-session</code>, and that permissions approved for a session do not carry over to the new branch. https://code.claude.com/docs/en/sessions <a class="back" href="#fnref6-32">↩︎</a></li>
+<li id="fn6-33">Anthropic’s subagents documentation notes that a completed subagent’s Agent-tool result includes an <code>agentId</code>, which with the parent session ID resumes that subagent with its full transcript within the same session; the built-in Explore and Plan subagents are one-shot and return no <code>agentId</code>, and subagent transcripts are stored separately, surviving the parent’s compaction. https://code.claude.com/docs/en/sub-agents <a class="back" href="#fnref6-33">↩︎</a></li>
+</ol></section>
+
+</body></html>

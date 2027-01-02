@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 4. Claude Code Configuration and Workflows</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 4. Claude Code Configuration and Workflows</h1>
+<figure><img src="images/ch04-chapter-illustration.png" alt=""/></figure>
+<p>This domain, at around 20 per cent of the exam, is where precision starts to matter, and where approximate knowledge stops being good enough. Knowing that Claude Code exists is not enough. What counts is configuring it for a real team on a real codebase, integrating it into CI/CD and using its features to build reliable workflows.</p>
+<p>This chapter covers the <code>CLAUDE.md</code> hierarchy, path-specific rules, MCP configuration scope, skills, requirements clarification, plan mode and CI/CD integration. The practical need is precision: the exact number of scopes, the exact loading behaviour, the exact difference between granting and restricting a tool, and the one flag that stops Claude Code hanging in a pipeline.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Enumerate the four <code>CLAUDE.md</code> scopes and explain concatenation rather than override</li>
+<li>Describe when each scope loads, and use <code>@path</code> imports and <code>.claude/rules/</code></li>
+<li>Distinguish <code>allowed-tools</code> (grants) from <code>disallowed-tools</code> (restricts)</li>
+<li>Choose between a <code>CLAUDE.md</code> instruction, <code>.claude/rules/</code>, a skill, a hook and plan mode for a workflow</li>
+<li>Select MCP installation scope by audience and distinguish it from instruction and settings scopes</li>
+<li>Place a task on the six-mode permission spectrum and clarify ambiguous requirements before implementation</li>
+<li>Run Claude Code non-interactively in CI/CD with the right flags, permission mode and isolation</li>
+<li>Design multi-pass review and use the Batch API appropriately</li>
+</ul>
+<h2>The CLAUDE.md Hierarchy</h2>
+<p><code>CLAUDE.md</code> files give Claude Code persistent instructions that load automatically: coding standards, review criteria and project conventions. Many summaries describe three levels, which is one short. The canonical hierarchy has <strong>four scopes</strong>, loaded broadest to most specific, with <code>CLAUDE.md</code> files in subdirectories loaded on demand below them.<a class="fnref" id="fnref8-1" href="#fn8-1"><sup>1</sup></a></p>
+<p><strong>Table 4-1. The four <code>CLAUDE.md</code> scopes</strong></p>
+<table>
+<thead>
+<tr><th>Scope</th><th>Location</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td>Managed policy</td><td><code>/Library/Application Support/ClaudeCode/CLAUDE.md</code> (macOS), <code>/etc/claude-code/CLAUDE.md</code> (Linux)</td><td>Organisation-wide, deployed by IT; cannot be excluded</td></tr>
+<tr><td>User</td><td><code>~/.claude/CLAUDE.md</code></td><td>Personal preferences across all projects</td></tr>
+<tr><td>Project</td><td><code>./CLAUDE.md</code> or <code>./.claude/CLAUDE.md</code></td><td>Team-shared, committed to the repo</td></tr>
+<tr><td>Local</td><td><code>./CLAUDE.local.md</code> (gitignored)</td><td>Personal, project-specific preferences</td></tr>
+</tbody>
+</table>
+<p>A <code>CLAUDE.md</code> in a subdirectory is not a fifth scope. It is a project-scope file that differs only in <em>when</em> it loads.</p>
+<p>The two scopes most often missing from study guides are these:</p>
+<ul>
+<li><strong>Managed policy</strong>, which is deployed centrally by IT, cannot be excluded and is the right home for organisation-wide rules. The <code>claudeMd</code> key in <code>managed-settings.json</code> can inject the same content.</li>
+<li><strong><code>CLAUDE.local.md</code></strong>, which is gitignored and holds personal per-project preferences.<a class="fnref" id="fnref8-2" href="#fn8-2"><sup>2</sup></a></li>
+</ul>
+<p>The most important conceptual point, and the one most often got wrong, is that all discovered files are <strong>concatenated</strong> into context, not layered in an override cascade.</p>
+<div class="note warning">
+<p><code>CLAUDE.md</code> files add instructions to context; they do not form a settings override cascade. Conflicting language preferences remain visible together and may be followed inconsistently. Managed instructions cannot be excluded through the exclusion setting, but that protects inclusion, not compliance. A managed instruction such as “never commit secrets” still needs an enforcement boundary for the actions it is meant to prohibit.<a class="fnref" id="fnref8-3" href="#fn8-3"><sup>3</sup></a></p>
+</div>
+<p>Loading behaviour is itself tested. Files <em>above</em> the working directory, namely managed policy, user, project and local, load in full at launch. Subdirectory files load <strong>on demand</strong> when Claude reads a file in that directory. So <code>src/backend/CLAUDE.md</code> enters context only once Claude works inside <code>src/backend/</code>, which explains why subdirectory rules may seem ignored early in a session.</p>
+<p>When an instruction is ignored, first confirm that it loaded with <code>/memory</code> and <code>/context</code>, then inspect it for ambiguity, conflicts and excessive length.<a class="fnref" id="fnref8-4" href="#fn8-4"><sup>4</sup></a> Clearer instructions can improve adherence. If the requirement must hold regardless of the model’s choice, use permissions or a policy check at the action boundary. Loading diagnostics and enforcement solve different problems.</p>
+<p>Two mechanisms compose instructions. The first is the <strong><code>@path</code> import directive</strong>, which references an external file. The syntax is the path written after an <code>@</code>, on its own (for example <code>@./docs/conventions.md</code> or <code>@../shared/style.md</code>), not an <code>@import</code> keyword. Paths resolve relative to the file containing them. Backticks keep the directive literal, so <code>`@path`</code> in prose is not treated as an import. The maximum depth is four hops.<a class="fnref" id="fnref8-5" href="#fn8-5"><sup>5</sup></a></p>
+<h3>Path-Scoped Rules</h3>
+<p>The second mechanism is for rules that should apply only to certain files. The right tool there is not the hierarchy at all but <strong>path-scoped rules</strong> in <code>.claude/rules/</code>, with glob patterns in YAML frontmatter. A rule file with no <code>paths</code> frontmatter loads unconditionally at launch, with the same priority as <code>.claude/CLAUDE.md</code>. Add a <code>paths</code> glob and it loads only when Claude reads a matching file.<a class="fnref" id="fnref8-6" href="#fn8-6"><sup>6</sup></a></p>
+<p>A rule file is Markdown: an optional YAML frontmatter block carrying the <code>paths</code> field, followed by the instructions themselves. A file at <code>.claude/rules/terraform.md</code> that applies only when Claude touches Terraform looks like this:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span>---
+<span class="linenos"> 2 </span>paths:
+<span class="linenos"> 3 </span>  <span class="k">-</span> "**/*.tf"
+<span class="linenos"> 4 </span><span class="gu">  - "**/*.tfvars"</span>
+<span class="linenos"> 5 </span><span class="gu">---</span>
+<span class="linenos"> 6 </span>
+<span class="linenos"> 7 </span><span class="gh"># Terraform conventions</span>
+<span class="linenos"> 8 </span>
+<span class="linenos"> 9 </span><span class="k">-</span> Pin every provider to an exact version in <span class="sb">`required_providers`</span>.
+<span class="linenos">10 </span><span class="k">-</span> Never hard-code secrets or account IDs; read them from variables.
+<span class="linenos">11 </span><span class="k">-</span> Name resources <span class="sb">`&lt;service&gt;_&lt;purpose&gt;`</span>, and tag every resource with <span class="sb">`owner`</span> and <span class="sb">`environment`</span>.
+</pre></figure>
+<p>The <code>paths</code> field is a YAML list of globs, so a single rule can cover more than one pattern, here <code>**/*.tf</code> and <code>**/*.tfvars</code>. Drop the frontmatter entirely and the same file becomes an unconditional rule, in context for every session. Because the glob matches by file pattern rather than directory, this rule governs Terraform anywhere in the tree. It stays out of context while Claude is editing, say, React components.</p>
+<p><strong>Table 4-2. Configuration mechanisms and scope</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Scopes by</th><th>Loads when</th><th>Use for</th><th>Common wrong answer</th></tr>
+</thead>
+<tbody>
+<tr><td>Root <code>CLAUDE.md</code> scopes</td><td>Organisation, user, project or local file location</td><td>Launch</td><td>Always-on instructions at the right authority level</td><td>Treating more specific files as overrides</td></tr>
+<tr><td>Subdirectory <code>CLAUDE.md</code></td><td>Directory location inside the project</td><td>When Claude reads files in that directory</td><td>Directory-specific project rules</td><td>Calling it a fifth scope</td></tr>
+<tr><td><code>@path</code> import</td><td>Referenced file path</td><td>With the importing <code>CLAUDE.md</code>, up to four hops</td><td>Shared instruction fragments</td><td>Writing <code>@import</code> or using it for file-type matching</td></tr>
+<tr><td><code>.claude/rules/</code></td><td>YAML <code>paths</code> glob, or no glob for unconditional rules</td><td>Launch if unconditional; on demand when a matching file is read</td><td>File-type or path-pattern rules</td><td>Forcing this through the hierarchy</td></tr>
+</tbody>
+</table>
+<div class="note key">
+<p>To apply rules to specific file types, Terraform files but not React files, use <code>.claude/rules/</code> with glob patterns, not the <code>CLAUDE.md</code> hierarchy and not <code>@path</code>. The hierarchy scopes by <em>directory location</em>; rules scope by <em>file pattern</em>. The <code>/memory</code> command, by contrast, lists and opens the <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code> and rules files a session has loaded, which is how you confirm a rule actually reached context. It inspects rather than writes, and team-wide rules belong in the committed project file.<a class="fnref" id="fnref8-7" href="#fn8-7"><sup>7</sup></a></p>
+</div>
+<p>The working definition of a well-configured project is that any developer can clone the repo and immediately have the right setup, with no manual per-person steps. Choosing the right home for a given rule, rather than piling everything into one file, is what the domain rewards:</p>
+<ul>
+<li>Put team conventions in a committed <code>./CLAUDE.md</code>.</li>
+<li>Put file-type rules in <code>.claude/rules/</code>.</li>
+<li>Put reusable workflows in skills.</li>
+<li>Put backends in <code>.mcp.json</code>.</li>
+<li>Put deterministic policy enforcement in <code>.claude/settings.json</code> hooks.</li>
+</ul>
+<p>Settings files behave differently from <code>CLAUDE.md</code> files in one way worth holding onto, and the contrast is worth fixing in one line first: <strong><code>CLAUDE.md</code> files concatenate; settings files override.</strong></p>
+<p>Settings <em>do</em> follow an override precedence rather than concatenating. Managed settings win over everything and cannot be overridden even by a command-line argument. Below them come CLI arguments, then <code>.claude/settings.local.json</code>, then <code>.claude/settings.json</code>, then <code>~/.claude/settings.json</code>. A deny rule at any level cannot be re-allowed at another. So the concatenate-not-override rule is specific to <code>CLAUDE.md</code>; do not over-generalise it to settings. (A common misfire is putting <code>permissions</code>, <code>hooks</code> or <code>env</code> in <code>~/.claude.json</code>, which is app state, rather than in <code>~/.claude/settings.json</code>.)<a class="fnref" id="fnref8-8" href="#fn8-8"><sup>8</sup></a></p>
+<p>The starting point for the committed file is the <code>/init</code> command. It bootstraps a project <code>CLAUDE.md</code> by analysing the codebase, its structure, build and test commands, and code style. When a <code>CLAUDE.md</code> already exists, it proposes refinements rather than overwriting it.<a class="fnref" id="fnref8-9" href="#fn8-9"><sup>9</sup></a></p>
+<h2>MCP Configuration Scope</h2>
+<p>The MCP connection introduced in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> needs a configuration audience. For Claude Code’s terminal client, choose scope before adding the definition.<a class="fnref" id="fnref8-10" href="#fn8-10"><sup>10</sup></a></p>
+<p><strong>Table 4-3. MCP installation scopes in Claude Code</strong></p>
+<table>
+<thead>
+<tr><th>Scope</th><th>Storage</th><th>Who receives the definition</th><th>Typical choice</th></tr>
+</thead>
+<tbody>
+<tr><td>Local, the default</td><td>Project-path entry in <code>~/.claude.json</code></td><td>This user in this project</td><td>Private experiment</td></tr>
+<tr><td>Project</td><td>Repository-root <code>.mcp.json</code></td><td>Developers who share that file</td><td>Team integration</td></tr>
+<tr><td>User</td><td>Top-level MCP configuration in <code>~/.claude.json</code></td><td>This user across projects</td><td>Personal cross-repository tool</td></tr>
+</tbody>
+</table>
+<p>These scopes differ from the four instruction scopes and from settings-file scope. A remote HTTP service can have a local-scoped definition; local scope does not mean local transport. For duplicate names in the terminal client, local takes precedence over project, then user, using the whole winning entry rather than merging fields. An organisation-provided managed definition takes precedence over these definitions, and managed restrictions still constrain permitted servers. Client surfaces can differ: the Desktop Code tab documents an exception for a same-name stdio server in user and project configuration.[^ch04-mcp-scopes]</p>
+<p>Project scope shares configuration, not credentials or authorisation. Claude Code requests approval for project servers unless the relevant approval settings already cover them. Each developer still needs the required authentication and permissions. Review shared definitions and provide secrets separately.[^ch04-mcp-scopes]</p>
+<p>Consider an original setup with repositories <code>dispatch-ui</code> and <code>dispatch-worker</code>. Both teams need the approved incident service, so each repository carries its shared definition in <code>.mcp.json</code>. A developer tests an alternative endpoint only in <code>dispatch-ui</code> using local scope. Their personal documentation service belongs in user scope if they want it in both repositories.</p>
+<p>Now suppose there is no managed definition for that name, and the experimental service reuses the incident service’s name. Its local definition then shadows the shared one for that developer in <code>dispatch-ui</code>, while teammates still use the project definition. Diagnose that difference before changing the shared file. Separate names are clearer when both endpoints should remain available.</p>
+<h2>Skills, Slash Commands and Plan Mode</h2>
+<h3>Skills and Slash Commands</h3>
+<p>Skills are the current mechanism for reusable, on-demand workflows.<a class="fnref" id="fnref8-11" href="#fn8-11"><sup>11</sup></a> A skill lives in <code>.claude/skills/</code> as a directory whose <code>SKILL.md</code> file may sit alongside bundled scripts, templates and reference files. It surfaces as a slash command: typing <code>/</code> shows the available skills with their descriptions. Bundling a script lets a workflow call deterministic code rather than have the model re-derive the steps each run, which is one of the advantages a skill has over a raw <code>CLAUDE.md</code> instruction.</p>
+<p>Two reasons make a skill preferable to a raw <code>CLAUDE.md</code> instruction for a repeatable workflow:</p>
+<ul>
+<li><strong>Discoverability.</strong> A developer sees <code>/deploy</code> rather than needing to know a process is buried in <code>CLAUDE.md</code>.</li>
+<li><strong>Context cost.</strong> A <code>CLAUDE.md</code> instruction loads into <em>every</em> session, while a skill keeps only its <code>name</code> and <code>description</code> in context and loads its body only when invoked. A long procedure therefore costs almost nothing until it is needed.</li>
+</ul>
+<p>The signal that a section of <code>CLAUDE.md</code> should become a skill is when it has grown from a fact into a procedure: a fifty-step checklist taxing every session whether or not that session ever runs it.</p>
+<p>Commands and skills are <strong>merged</strong>. A file at <code>.claude/commands/deploy.md</code> and a skill at <code>.claude/skills/deploy/SKILL.md</code> both create <code>/deploy</code> and behave the same, with skills the canonical mechanism and commands a legacy alias.</p>
+<p>When the <em>same</em> skill name exists at more than one level, the more specific scope wins. A personal skill at <code>~/.claude/skills/deploy/</code> shadows a project skill of the same name, and an enterprise-managed skill shadows both. A developer’s own <code>/deploy</code> therefore overrides the team’s, which is worth knowing when a shared workflow appears to behave differently for one person.</p>
+<p><strong>Table 4-4. Workflow surfaces</strong></p>
+<table>
+<thead>
+<tr><th>Surface</th><th>Location</th><th>Who sees it</th><th>Use when</th></tr>
+</thead>
+<tbody>
+<tr><td>Project skill</td><td><code>.claude/skills/&lt;name&gt;/SKILL.md</code></td><td>Everyone who clones the repo</td><td>A repeatable team workflow should be invokable as <code>/name</code></td></tr>
+<tr><td>Command alias</td><td><code>.claude/commands/&lt;name&gt;.md</code></td><td>Everyone who clones the repo</td><td>Legacy command material still needs to surface as <code>/name</code></td></tr>
+<tr><td>User command or skill</td><td>User-level Claude Code configuration</td><td>Only that developer</td><td>A personal workflow should not become a team convention</td></tr>
+</tbody>
+</table>
+<h3>Writing a SKILL.md</h3>
+<p>A <code>SKILL.md</code> is Markdown with a YAML frontmatter header followed by the workflow instructions. The header carries the fields the rest of this section turns on:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span>---
+<span class="linenos"> 2 </span>name: deploy
+<span class="linenos"> 3 </span>description: Build, test and deploy the service to staging
+<span class="linenos"> 4 </span>argument-hint: [environment]
+<span class="linenos"> 5 </span>allowed-tools: [Bash, Read]
+<span class="linenos"> 6 </span>disallowed-tools: [Write, Edit]
+<span class="linenos"> 7 </span><span class="gu">context: fork</span>
+<span class="linenos"> 8 </span><span class="gu">---</span>
+<span class="linenos"> 9 </span>
+<span class="linenos">10 </span>Run the test suite, then build the container and deploy it to staging.
+<span class="linenos">11 </span>Report the deployed version and the staging URL.
+</pre></figure>
+<p>The <code>name</code> and <code>description</code> are what surface the skill as <code>/deploy</code> and tell Claude when to reach for it. The <code>argument-hint</code> supplies an autocomplete hint for the argument a skill takes, shown as you type after <code>/deploy</code>. The three optional fields below those, <code>allowed-tools</code>, <code>disallowed-tools</code> and <code>context</code>, carry most of the practical weight, and the next paragraphs explain each. This is also why a single parameterised skill is preferable to splitting one workflow across several near-duplicate commands. An example is a <code>/migration</code> skill that takes an argument and sets its own <code>context</code> and tools.</p>
+<p><strong>Table 4-5. Skill frontmatter fields</strong></p>
+<table>
+<thead>
+<tr><th>Field</th><th>Role</th><th>Architectural distinction</th></tr>
+</thead>
+<tbody>
+<tr><td><code>name</code></td><td>Creates the <code>/name</code> surface</td><td>The command name is part of discoverability</td></tr>
+<tr><td><code>description</code></td><td>Tells Claude and the developer when to use the skill</td><td>A vague description makes the workflow hard to select</td></tr>
+<tr><td><code>argument-hint</code></td><td>Shows expected arguments during slash-command entry</td><td>Prefer one parameterised skill over near-duplicate commands</td></tr>
+<tr><td><code>allowed-tools</code></td><td>Grants auto-approval for listed tools</td><td>Grants do not restrict access</td></tr>
+<tr><td><code>disallowed-tools</code></td><td>Removes tools while the skill is active</td><td>Restrictions require this field</td></tr>
+<tr><td><code>context</code></td><td>Runs inline by default, or forked with <code>context: fork</code></td><td>Forking is optional, not defining</td></tr>
+<tr><td><code>disable-model-invocation</code></td><td>Prevents model-initiated use</td><td>Side-effecting workflows should require explicit invocation</td></tr>
+</tbody>
+</table>
+<p>The subtle distinction, and the one most often got wrong, is between granting and restricting tools. <strong><code>allowed-tools</code> grants permission</strong>: it auto-approves the listed tools while the skill is active so Claude uses them without prompting, but it does <strong>not</strong> restrict which tools are available. <strong><code>disallowed-tools</code> restricts</strong>: it removes access.<a class="fnref" id="fnref8-12" href="#fn8-12"><sup>12</sup></a></p>
+<div class="note warning">
+<p>The trap is reading <code>allowed-tools</code> as a whitelist that limits the skill to those tools. It is not. To stop a skill modifying source code, the answer is <code>disallowed-tools: [Write, Edit]</code>, not <code>allowed-tools: [Bash, Read]</code>, because listing tools as allowed does nothing to remove write access. This mirrors the parent-query <code>allowedTools</code> versus per-subagent <code>tools</code> distinction from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>: “allowed” means auto-approved, not “only these”.</p>
+</div>
+<div class="note warning">
+<p>A further point study guides get wrong is that <code>context: fork</code> is a <em>defining</em> feature of skills. It is an optional frontmatter field. Without it, a skill runs <strong>inline</strong> in the current session, which is correct for reference content like conventions. With it, the skill runs in a subagent with its own context, which suits an isolated task.</p>
+</div>
+<p>Forking is the right choice when the skill produces a large or noisy result. The subagent keeps that output in its own context and returns only its final answer, rather than letting the raw result crowd the main session’s context window. Even forked, the subagent is not blank. It receives a system prompt from its agent type and usually <code>CLAUDE.md</code>, which is the same “fresh but not empty” rule as for subagents in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>.</p>
+<p>One more optional field, <code>disable-model-invocation: true</code>, stops Claude triggering the skill on its own judgement, so it runs only when a developer types the command. That is the right setting for a workflow with side effects (a deploy, a destructive operation) that should never fire automatically. You remove the model’s discretion rather than relying on a prompt not to reach for it. This is the same deterministic-over-probabilistic instinct as <code>disallowed-tools</code> and hooks.</p>
+<p>Once the workflow is packaged, the next question is how much autonomy Claude Code has while running it.</p>
+<h3>Permission Modes</h3>
+<p>Claude Code governs how much it may do without asking through <strong>permission modes</strong>. Study guides that reduce this to “plan mode versus execute mode” mislead on two counts: there is no mode called “execute mode”, and the choice is not binary. The default mode is <code>default</code>, and the modes form a spectrum of autonomy from cautious to unattended.<a class="fnref" id="fnref8-13" href="#fn8-13"><sup>13</sup></a></p>
+<p><strong>Table 4-6. The six permission modes</strong></p>
+<table>
+<thead>
+<tr><th>Mode</th><th>Auto-approved without prompting</th><th>Best for</th></tr>
+</thead>
+<tbody>
+<tr><td><code>default</code></td><td>Reads only</td><td>Sensitive work; the safe default</td></tr>
+<tr><td><code>plan</code></td><td>Reads only, no edits at all</td><td>Exploring and proposing before changing</td></tr>
+<tr><td><code>acceptEdits</code></td><td>Reads, file edits, filesystem commands</td><td>Iterating on code</td></tr>
+<tr><td><code>auto</code></td><td>Everything, subject to a safety classifier</td><td>Long autonomous tasks</td></tr>
+<tr><td><code>dontAsk</code></td><td>Only pre-approved tools</td><td>Locked-down CI/CD</td></tr>
+<tr><td><code>bypassPermissions</code></td><td>Everything, no checks</td><td>Isolated throwaway containers only</td></tr>
+</tbody>
+</table>
+<h3>Plan Mode</h3>
+<p><strong>Plan mode</strong> is one of these modes, not a separate toggle.<a class="fnref" id="fnref8-14" href="#fn8-14"><sup>14</sup></a> Claude researches and proposes changes, reading files and running shell commands to explore, but does not edit source until you approve. Permission prompts for reads and commands still apply exactly as in <code>default</code> mode.</p>
+<p>Enter plan mode in three ways:</p>
+<ul>
+<li>Press <code>Shift+Tab</code>, which cycles <code>default</code> -&gt; <code>acceptEdits</code> -&gt; <code>plan</code>.</li>
+<li>Prefix a single prompt with <code>/plan</code>.</li>
+<li>Start with <code>--permission-mode plan</code>.</li>
+</ul>
+<p>Approval is not a binary accept or reject. Each approving option exits plan mode into a different permission mode. When the plan is ready, Claude offers to:</p>
+<ul>
+<li>approve and run in <strong>auto</strong> mode;</li>
+<li>approve and <strong>accept edits</strong>;</li>
+<li>approve and <strong>review each edit</strong> manually;</li>
+<li>keep planning with feedback;</li>
+<li>refine the plan in a browser-based review.</li>
+</ul>
+<p>When a plan is accepted, Claude Code auto-names the session from the plan, making it easy to resume.<a class="fnref" id="fnref8-15" href="#fn8-15"><sup>15</sup></a></p>
+<div class="note key">
+<p>For a large, complex or ambiguous task, such as “migrate a 40,000-line monolith into microservices”, the answer is plan mode; direct execution on a large ambiguous task is an anti-pattern. But planning is wasted overhead on a small, clear change. A typo, a log line, a variable rename: ask Claude to do those directly. Plan mode gates a whole task on human review, where a <code>PreToolUse</code> hook (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>) can enforce a defined check on individual actions; they address different granularities of the same concern.</p>
+</div>
+<p>Matching the mechanism to the need is the judgement this domain tests. Each surface has one job:</p>
+<ul>
+<li><code>CLAUDE.md</code> — always-on instructions.</li>
+<li><code>.claude/rules/</code> — file-type or path-pattern rules.</li>
+<li>a skill — an invokable, repeatable workflow.</li>
+<li>a hook — a per-action execution point for a policy check whose reliability depends on its implementation.</li>
+<li>plan mode — a whole task whose impact should be reviewed before edits.</li>
+</ul>
+<h3>Auto Mode and Its Boundaries</h3>
+<p>The high-autonomy end is <strong>auto mode</strong>, a research preview at the time of writing, and its safety mechanism matters more than its convenience. A separate <strong>classifier model</strong>, independent of your <code>/model</code> selection, reviews actions that are not already resolved by permission rules or safe read/write defaults.</p>
+<p>The classifier is a <em>soft</em>, configurable boundary that applies only while auto mode is active, so it is the wrong home for a rule that must never be crossed. For a guaranteed block, use a <code>permissions.deny</code> rule. It is evaluated before the classifier is consulted and holds in every mode. This is the same deterministic-over-probabilistic instinct the domain rewards throughout.</p>
+<p><strong>Table 4-7. Auto-mode safety boundaries</strong></p>
+<table>
+<thead>
+<tr><th>Safety mechanism</th><th>Applies in</th><th>What it blocks or changes</th><th>Architectural distinction</th></tr>
+</thead>
+<tbody>
+<tr><td>Classifier model</td><td><code>auto</code> mode</td><td>Dangerous actions such as piping a downloaded script straight into a shell, production deploys, mass deletion and force-pushing <code>main</code></td><td>It is independent of the selected model</td></tr>
+<tr><td>Default allowed actions</td><td><code>auto</code> mode</td><td>Routine work such as local file edits, dependency installs and read-only HTTP requests</td><td>Convenience is still bounded by classification</td></tr>
+<tr><td>Repeated-block fallback</td><td><code>auto</code> mode</td><td>After three consecutive blocks or 20 total blocks, Claude falls back to prompting; in <code>-p</code>, the run aborts</td><td>Non-interactive runs cannot ask a human</td></tr>
+<tr><td>Protected paths</td><td>Every mode except <code>bypassPermissions</code></td><td>Writes to <code>.git</code>, <code>.claude</code> and shell profiles such as <code>.bashrc</code></td><td>This is code-level protection, not a prompt</td></tr>
+<tr><td><code>bypassPermissions</code></td><td>Isolated containers or VMs only</td><td>Removes normal prompts and safety checks</td><td>It is the only mode that removes protected-path auto-approval checks</td></tr>
+</tbody>
+</table>
+<p>That protected-path guard is code, not prompting, which is precisely why <code>bypassPermissions</code> is reserved for isolated, throwaway containers: it is the only mode that removes it. Even so, <code>bypassPermissions</code> is not literally guardrail-free. An explicit <code>ask</code> rule still forces a prompt, and a last-ditch circuit breaker still prompts before a root- or home-directory removal. The mode removes routine prompts and protected-path auto-approval, not every check. The loose reading that “bypass means no safety at all” is therefore wrong on the detail, even though it is right on the caution.</p>
+<h3>Clarifying Requirements</h3>
+<p>Plan mode helps expose uncertainty, but selecting it does not resolve the requirements. Ask targeted questions about the desired outcome, affected users, data boundaries and evidence of success, then record the answers together before implementation. Claude Code’s guidance recommends interviewing the user for larger features and giving the agent a way to verify its work.<a class="fnref" id="fnref8-16" href="#fn8-16"><sup>16</sup></a></p>
+<h2>Worked Example: Requirements and Acceptance Evidence</h2>
+<p>For an original example, a maintainer asks: “Make our incident export faster and include enough detail for contractors.” A short interview closes the decisions that would otherwise be guesses:</p>
+<ul>
+<li><strong>Audience and data:</strong> Contractors may see incident identifiers, timestamps and public summaries, but not internal notes or customer contact details. An authorised staff export remains separate.</li>
+<li><strong>Output contract:</strong> Keep the existing CSV columns in their existing order, adding the public summary as the final column. Escape multiline fields correctly and preserve deterministic row ordering.</li>
+<li><strong>Performance evidence:</strong> On the agreed 10,000-row fixture, the contractor export must finish within five seconds in the agreed <code>export-benchmark</code> CI job. Measure end-to-end time, including filtering and serialisation.</li>
+<li><strong>Acceptance and limits:</strong> Check the header and row count against fixtures, test that forbidden fields never reach the contractor output and compare ordering with the baseline. Streaming is acceptable; dropping checks to reach the timing target is not.</li>
+</ul>
+<p>Now the maintainer adds two revisions: “include internal notes” and “keep the same export link for contractors”. Consider them together. Each affects the earlier audience boundary, and combining them would disclose staff-only content.</p>
+<p>The follow-up closes the conflict explicitly: contractors retain the public export, and internal notes are available only through the separately authorised staff route. Both routes may share a streaming implementation, but authorisation and field selection occur before content is emitted. Record that agreed revision and rerun access, format and timing checks together. An unanswered data-access question remains a blocker for that route, not permission to guess.</p>
+<h2>Claude Code in CI/CD</h2>
+<p>Running Claude Code unattended in a pipeline is a distinct discipline. No human is present to answer a prompt, approve a tool or notice a flood of useless comments, so the configuration must be non-interactive, the output machine-readable, the sessions isolated and the feedback trustworthy.</p>
+<p>The first configuration check is whether the run is non-interactive. By default Claude Code waits for interactive input, so in a pipeline it hangs indefinitely. The <strong><code>-p</code> (or <code>--print</code>) flag</strong> runs it non-interactively, processing the request, printing the result and exiting.<a class="fnref" id="fnref8-17" href="#fn8-17"><sup>17</sup></a></p>
+<div class="note warning">
+<p>When Claude Code hangs in CI/CD, the fix is the <code>-p</code> flag. Several plausible-sounding alternatives simply do not exist: <code>CLAUDE_HEADLESS=true</code>, <code>--batch</code>, <code>--headless</code>, <code>--ci</code> and <code>--non-interactive</code> are all inventions carried over from other tools. Only <code>-p</code>/<code>--print</code> exists. Pair <code>-p</code> with <code>--output-format json</code> (valid formats: <code>text</code>, <code>json</code>, <code>stream-json</code>) for output a downstream step can parse, and <code>--json-schema</code> to validate against a schema.<a class="fnref" id="fnref8-18" href="#fn8-18"><sup>18</sup></a></p>
+</div>
+<p>For reproducible runs, <code>--bare</code> skips auto-discovery of local configuration (hooks, skills, plugins, MCP servers, auto memory and <code>CLAUDE.md</code>), so the run does not depend on whatever happens to be on the build machine. It is the recommended mode for scripted calls at the time of writing. The trade-off is that project rules in <code>CLAUDE.md</code> no longer load, so a step that needs them must inject them explicitly with <code>--append-system-prompt-file</code>.</p>
+<p>Two further print-mode caps bound an unattended run. <code>--max-turns</code> limits the agentic loop, and <code>--max-budget-usd</code> caps spend per invocation, so a misfire fails cheaply rather than looping or billing without limit.<a class="fnref" id="fnref8-19" href="#fn8-19"><sup>19</sup></a></p>
+<p>Each CI/CD run should be an independent session with fresh context, for two tested reasons:</p>
+<ul>
+<li><strong>Self-review bias.</strong> A session that wrote code and then reviews it retains the original reasoning and is biased towards thinking its work correct.</li>
+<li><strong>Stale context</strong> (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>). A reused session may carry an outdated picture of changed files.</li>
+</ul>
+<p>The flag <code>--no-session-persistence</code> suppresses transcript writes in non-interactive mode. Fresh sessions are also why deduplication across CI runs must inject prior findings into a <em>fresh</em> session rather than resume the earlier review with <code>--continue</code> or <code>--resume</code>. Resuming re-imports the original reasoning and reintroduces the very self-review bias the fresh session exists to remove. The flags <code>--continue</code> and <code>--resume</code> are for intentional multi-step pipelines, not for a reviewer catching up on what it already said.</p>
+<p>One command carries a subtlety worth knowing. The typed <code>/compact</code> is an interactive command and cannot be passed as a CLI parameter, so the answer to “can you run <code>/compact</code> in CI/CD?” is no. Its absence is not the hazard, though. Summarisation still happens in a pipeline, unattended, and what that costs a headless run is <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>’s subject.<a class="fnref" id="fnref8-20" href="#fn8-20"><sup>20</sup></a></p>
+<p>To lock down what an unattended run may do, pass <code>--permission-mode dontAsk</code>, the mode designed for CI, which denies anything not pre-approved. The flag <code>--allowedTools "Bash,Read,Edit"</code> scopes the permitted tools further.</p>
+<p><strong>Table 4-8. CI/CD flags and their job</strong></p>
+<table>
+<thead>
+<tr><th>Flag or option</th><th>Job in CI/CD</th><th>Architectural distinction</th></tr>
+</thead>
+<tbody>
+<tr><td><code>-p</code> or <code>--print</code></td><td>Run non-interactively, print a result and exit</td><td>Fixes a hanging pipeline</td></tr>
+<tr><td><code>--output-format json</code></td><td>Return machine-readable output</td><td>Pair with downstream parsing</td></tr>
+<tr><td><code>--output-format stream-json</code></td><td>Stream newline-delimited events</td><td>Use when the pipeline needs progress events</td></tr>
+<tr><td><code>--json-schema</code></td><td>Validate structured print-mode output</td><td>Requires JSON output</td></tr>
+<tr><td><code>--bare</code></td><td>Skip auto-discovery for reproducible startup</td><td>Local hooks, skills, plugins, MCP and <code>CLAUDE.md</code> do not load</td></tr>
+<tr><td><code>--append-system-prompt-file</code></td><td>Inject needed project rules explicitly</td><td>Restores selected context after <code>--bare</code></td></tr>
+<tr><td><code>--permission-mode dontAsk</code></td><td>Deny anything not pre-approved</td><td>Designed for locked-down non-interactive runs</td></tr>
+<tr><td><code>--allowedTools</code></td><td>Auto-approve the listed tools</td><td>Grants approval; does not mean “only these” outside the permission-mode context</td></tr>
+<tr><td><code>--max-turns</code></td><td>Bound the agentic loop</td><td>Prevents unattended looping</td></tr>
+<tr><td><code>--max-budget-usd</code></td><td>Bound spend per invocation</td><td>Fails cheaply when a run misfires</td></tr>
+<tr><td><code>--no-session-persistence</code></td><td>Avoid saving the session transcript</td><td>Helps keep CI/CD runs independent</td></tr>
+</tbody>
+</table>
+<p>In practice, the pipeline is usually wired through the official GitHub Action (<code>anthropics/claude-code-action</code>). It responds to <code>@claude</code> mentions on pull requests and issues and passes a prompt and CLI arguments through to a non-interactive run. The configuration judgement is the same, expressed declaratively in a workflow file.<a class="fnref" id="fnref8-21" href="#fn8-21"><sup>21</sup></a></p>
+<p>A GitLab integration, beta at the time of writing and maintained by GitLab rather than Anthropic, wires the same flags (<code>-p</code>, <code>--permission-mode</code>, <code>--allowedTools</code>) into GitLab pipelines from <code>@claude</code> mentions. A GitLab-framed question therefore tests the same judgement on a different host.<a class="fnref" id="fnref8-22" href="#fn8-22"><sup>22</sup></a></p>
+<p>Once the mechanics are reliable, the next question is whether the review workflow itself is trustworthy.</p>
+<h3>Multi-Pass Review</h3>
+<p>A single pass that asks one session to review a whole change tends to be shallow and to miss cross-file issues, and the fix is architectural. <strong>Multi-pass review</strong> uses independent instances with fresh context:</p>
+<ol>
+<li>Run per-file review instances in parallel, each deeply reviewing one file.</li>
+<li>Run a cross-file integration instance over the collated findings to catch issues no single file shows, such as a renamed function that breaks callers, an exported symbol used elsewhere or inconsistent error handling.</li>
+<li>Feed prior findings into the final prompt so unchanged comments are deduplicated before they reach the pull request.</li>
+</ol>
+<p>Each instance starts clean, so there is no self-review bias. This is the per-file-plus-integration pattern of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> applied to review, and the fix for shallow review is this architecture, never “be more thorough” or “increase max tokens”.</p>
+<p>When parallel instances must work on different branches of the same repository, separate <strong>git worktrees</strong> keep them from colliding. Each worktree is an independent working tree on its own branch, so concurrent edits never conflict, and subagents can be run with <code>isolation: worktree</code> for the same reason.<a class="fnref" id="fnref8-23" href="#fn8-23"><sup>23</sup></a></p>
+<p>Feedback must also be trustworthy, which is a prompt-design concern (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a>). Explicit criteria with report and skip lists keep the reviewer from flooding pull requests with false positives.</p>
+<h3>The Batch API</h3>
+<p>For work nobody is waiting on, the <strong>Batch API</strong> processes many requests asynchronously at half the cost of the standard, synchronous Messages API. It is a variant of the Messages API for asynchronous bulk processing, not a separate product or a Claude Code feature.</p>
+<p>You bundle requests, each with a meaningful custom ID. A descriptive ID such as <code>pr-review-142-auth-service-v3</code> lets you correlate results, retry failures and audit; a random UUID does not.</p>
+<p>Most batches finish within an hour, but the only firm guarantee runs the other way. A request that has not completed within 24 hours <strong>expires</strong>, returning no result and incurring no charge, and expirations become more common as demand and your own request volume rise. The 24-hour figure is a failure boundary, not a delivery time.<a class="fnref" id="fnref8-24" href="#fn8-24"><sup>24</sup></a></p>
+<p><strong>Table 4-9. Standard API versus Batch API</strong></p>
+<table>
+<thead>
+<tr><th>Use the standard API when…</th><th>Use the Batch API when…</th></tr>
+</thead>
+<tbody>
+<tr><td>Someone or some pipeline is waiting for the result now</td><td>Nobody is waiting for the result now</td></tr>
+<tr><td>The workflow needs multiple back-and-forth turns with tools</td><td>Each request is independent and asynchronous</td></tr>
+<tr><td>Latency or a strict deadline matters</td><td>Cost matters more than immediate completion</td></tr>
+<tr><td>The caller needs a reliable answer path now</td><td>Expiry can be handled by retry or later review</td></tr>
+</tbody>
+</table>
+<p>Only when every row of the right-hand column holds is the Batch API appropriate: a nightly job, test generation, processing five hundred invoices.</p>
+<div class="note warning">
+<p>There is a specific trap here: the Batches API’s 50 per cent cost saving looks compelling next to a <em>blocking</em> CI/CD pipeline. The Batch API’s no-SLA, up-to-24-hour timing makes it incompatible with any workflow waiting on the result. The cost saving is real but irrelevant when latency matters; reserve it for the nightly counterpart of a real-time pipeline.</p>
+</div>
+<p>A subtler version of the same trap pairs the saving with a hard <em>end-to-end</em> deadline, such as results within so many hours at high reliability. A request can expire at the 24-hour mark and then has to be resubmitted into a fresh window of up to 24 hours. You must therefore budget for submission wait <em>plus</em> processing <em>plus</em> at least one resubmission. Back a high-reliability deadline with a real-time fallback for anything near expiry rather than the Batch API alone. No batching cadence makes an expiry-prone, no-SLA path underwrite a strict deadline.</p>
+<h2>Matching the Mechanism to the Need</h2>
+<p>Every failure in this domain resolves to the same question: is the behaviour you want a matter of telling Claude something, or of making something hold whether or not Claude attends to it? Instructions, rules and skills inform. Permissions, hooks and CI flags constrain. A configuration problem is almost always a mechanism placed on the wrong side of that line, or at a scope that cannot reach the work.</p>
+<p><strong>Table 4-10. Matching the mechanism to the symptom</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Where to look first</th></tr>
+</thead>
+<tbody>
+<tr><td>Claude ignores a convention that is written down</td><td>Which scope holds it, and whether that scope loads for this path</td></tr>
+<tr><td>A rule matters only for certain files</td><td>A path-scoped rule under <code>.claude/rules/</code> with a <code>paths</code> glob, not a line in <code>CLAUDE.md</code></td></tr>
+<tr><td>The same multi-step procedure is re-explained every session</td><td>A skill, carrying its own instructions, scripts and examples</td></tr>
+<tr><td>A requirement must hold even when the model does not attend to it</td><td>A hook or a permission rule; an instruction states a preference</td></tr>
+<tr><td>A skill reaches for a tool it should not</td><td><code>disallowed-tools</code>, which restricts; <code>allowed-tools</code> grants and does not limit</td></tr>
+<tr><td>A dangerous procedure runs on the model’s own judgement</td><td><code>disable-model-invocation: true</code>, so it runs only when named</td></tr>
+<tr><td>A CI job hangs waiting for input</td><td><code>-p</code>, the flag that makes the run non-interactive</td></tr>
+<tr><td>A green build on one machine fails on another</td><td><code>--bare</code>, which skips auto-discovery of local configuration</td></tr>
+<tr><td>An unattended run may act beyond what was approved</td><td><code>--permission-mode dontAsk</code> against an explicit allowlist</td></tr>
+<tr><td>The requirement itself is ambiguous</td><td>Plan mode exposes the uncertainty; the interview and its acceptance evidence resolve it</td></tr>
+</tbody>
+</table>
+<p>Two of those rows are the ones most often answered wrongly. Reaching for a stronger instruction where the situation needs enforcement leaves the rule as strong as the model’s attention on the turn it matters. Reaching for managed policy to settle a matter of house style freezes a convention at a scope no repository can adapt. The judgement the domain tests is placing each requirement on the mechanism that can actually carry it.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Instruction scope determines where guidance applies.</strong> Managed, user, project and local <code>CLAUDE.md</code> files serve different audiences, with subdirectory instructions loaded as relevant work is encountered. Bootstrap project guidance with <code>/init</code>, then review what the generated file actually says.</li>
+<li><strong>Loading instructions does not enforce compliance.</strong> Instructions combine in context and can conflict; settings have their own precedence rules. Confirm what loaded before diagnosing behaviour, then place mandatory restrictions in permissions or tested action-boundary checks rather than stronger prose.</li>
+<li><strong>Imports and path rules keep guidance focused.</strong> <code>@path</code> imports share maintained instructions, while <code>.claude/rules/</code> can target file patterns. Keep the loaded guidance lean, remove stale duplicates and verify the effective context instead of assuming file placement guarantees useful application.</li>
+<li><strong>MCP scope controls configuration distribution.</strong> Local is private to one project, project shares <code>.mcp.json</code> and user spans projects. Duplicate-name precedence is managed, local, project, then user. Shared configuration supplies neither credentials nor downstream permissions; inspect which definition actually won.</li>
+<li><strong>Skills package procedures for use when needed.</strong> A skill can combine instructions, scripts and reference material behind a discoverable command. Loading its body on invocation avoids placing every procedure in permanent project guidance, though invoked content still consumes conversation context.</li>
+<li><strong>Skill grants and restrictions have different effects.</strong> <code>allowed-tools</code> supplies approval for listed tools during the invoking turn; <code>disallowed-tools</code> restricts availability. Neither should be confused with the skill’s context placement and required organisation controls belong outside editable skill instructions.</li>
+<li><strong>Permission modes express different autonomy boundaries.</strong> <code>default</code>, <code>plan</code>, <code>acceptEdits</code>, <code>auto</code>, <code>dontAsk</code> and <code>bypassPermissions</code> are distinct choices. Auto mode uses a classifier rather than unlimited trust; bypassing permission checks requires an appropriately isolated environment and does not establish safe behaviour.</li>
+<li><strong>Planning resolves uncertainty before implementation.</strong> Use plan mode when a task is large or ambiguous and clarify audience, constraints and success criteria before accepting a design. An approved plan still needs verification against the requirement that motivated the work.</li>
+<li><strong>Acceptance evidence must cover interacting revisions.</strong> Evaluate new requests together with earlier constraints, especially audience and access boundaries. Separate solutions where the combined request conflicts, record the agreed outcome and test the resulting behaviour rather than isolated changes alone.</li>
+<li><strong>CI needs explicit inputs and bounded authority.</strong> <code>-p</code> runs non-interactively; <code>dontAsk</code> denies calls requiring approval, while <code>--allowedTools</code> pre-approves specified tools. <code>--bare</code> reduces auto-discovery, not authority. Use <code>--max-turns</code> and <code>--max-budget-usd</code> as backstops and verify effective permissions.</li>
+<li><strong>Unattended sessions need deliberate state management.</strong> Fresh context reduces stale assumptions and self-review anchoring; use <code>--continue</code> or <code>--resume</code> only for intended continuity. <code>--no-session-persistence</code> suppresses transcript writes, not context pressure or automatic compaction during the run.</li>
+<li><strong>Review design matters as much as invocation.</strong> Combine focused review passes with an integration check and preserve human merge authority through repository controls. The GitHub Action automates repository workflows; asynchronous batch processing suits independent work whose caller can tolerate deferred results.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> develops the criteria, examples and validation that make prompts and structured outputs useful inside these workflows.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Name the four <code>CLAUDE.md</code> scopes and the two most often omitted.</strong> What is special about managed policy?</li>
+<li><strong>A user-level file says “British English” and a project-level one says “American English”.</strong> Explain precisely what happens, and why “the project file overrides the user file” is imprecise.</li>
+<li><strong>Two repositories need the same team MCP service, one developer needs a private endpoint in only one repository and their documentation service should follow them across both.</strong> Choose each MCP scope and storage location. What happens if the private and shared definitions have the same name, and does sharing configuration grant teammates access?</li>
+<li><strong>A repository needs team coding conventions, Terraform-only rules, a reusable deployment workflow and a hard block on secret commits.</strong> Which configuration surface should hold each one: <code>CLAUDE.md</code>, <code>.claude/rules/</code>, a skill or hooks/settings?</li>
+<li><strong>A skill must run shell commands but never modify source files.</strong> Write the relevant frontmatter and explain why <code>allowed-tools</code> alone does not achieve the restriction.</li>
+<li><strong>A maintainer asks for a faster contractor export, then requests internal notes through the same contractor link.</strong> Which questions and acceptance checks should precede implementation, how should the interacting revisions be resolved and what does plan mode contribute?</li>
+<li><strong>A CI job running Claude Code never completes and produces no output.</strong> Give the cause and fix, and name two plausible-sounding “fixes” that do not exist.</li>
+<li><strong>A scripted CI run uses <code>--bare</code> for reproducibility but still needs project review rules.</strong> What has <code>--bare</code> skipped, and how should the needed rules be supplied?</li>
+<li><strong>Why must each CI/CD run use a fresh session?</strong> Explain self-review bias and stale context.</li>
+<li><strong>A question proposes the Batch API to cut costs in a blocking pre-merge review step.</strong> Why is this wrong despite the genuine saving, and when would the Batch API be right?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn8-1">Anthropic’s Claude Code memory documentation lists the CLAUDE.md scopes in load order from broadest to most specific (managed policy, user, project, local), records the per-platform managed-policy file locations and states that files above the working directory load in full at launch while subdirectory files load on demand, with all discovered files concatenated into context rather than overriding each other. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-1">↩︎</a></li>
+<li id="fn8-2">The same memory documentation describes the gitignored <code>CLAUDE.local.md</code> for private per-project preferences and the <code>claudeMd</code> key in managed settings that injects managed CLAUDE.md content directly into <code>managed-settings.json</code>. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-2">↩︎</a></li>
+<li id="fn8-3">Anthropic distinguishes managed instructions for behavioural guidance from managed settings for technical enforcement. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-3">↩︎</a></li>
+<li id="fn8-4">Anthropic’s Claude Code documentation describes the diagnostic commands <code>/memory</code> (which files loaded), <code>/context</code> (what is in the context window) and <code>/doctor</code> (configuration validation), and the <code>--safe-mode</code> flag that disables customisations; its memory and best-practices guidance recommends keeping each <code>CLAUDE.md</code> short and concrete, since an over-long file reduces the attention any single rule receives. https://code.claude.com/docs/en/debug-your-config <a class="back" href="#fnref8-4">↩︎</a></li>
+<li id="fn8-5">The memory documentation specifies the <code>@path/to/import</code> syntax, notes that relative paths resolve relative to the importing file, that backtick-wrapped paths are kept literal rather than imported, and that imports recurse to a maximum depth of four hops. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-5">↩︎</a></li>
+<li id="fn8-6">The memory documentation describes <code>.claude/rules/</code> with YAML <code>paths</code> frontmatter and glob patterns to scope instructions to matching files, and the <code>/memory</code> command that lists and opens loaded CLAUDE.md, CLAUDE.local.md and rules files. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-6">↩︎</a></li>
+<li id="fn8-7">The memory documentation describes the <code>/memory</code> command, which lists and opens the <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code> and rules files a session has loaded. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-7">↩︎</a></li>
+<li id="fn8-8">Anthropic’s Claude Code settings and permissions documentation defines the settings-file precedence: managed settings (non-overridable), then command-line arguments, then <code>.claude/settings.local.json</code>, then <code>.claude/settings.json</code>, then <code>~/.claude/settings.json</code>; it also states that a deny rule at any level cannot be re-allowed at another. https://code.claude.com/docs/en/settings <a class="back" href="#fnref8-8">↩︎</a></li>
+<li id="fn8-9">Anthropic’s Claude Code memory documentation describes the <code>/init</code> command, which bootstraps a project <code>CLAUDE.md</code> by analysing the codebase for its structure, build and test commands, and code style, and which suggests improvements to an existing <code>CLAUDE.md</code> rather than overwriting it. https://code.claude.com/docs/en/memory <a class="back" href="#fnref8-9">↩︎</a></li>
+<li id="fn8-10">Anthropic documents MCP installation scopes, storage, duplicate resolution and project-server approval behaviour, including the Desktop Code tab exception. https://code.claude.com/docs/en/mcp <a class="back" href="#fnref8-10">↩︎</a></li>
+<li id="fn8-11">Anthropic’s Claude Code skills documentation describes skills as <code>SKILL.md</code> files in <code>.claude/skills/</code> invoked as <code>/name</code>, notes that custom commands have been merged into skills so a <code>.claude/commands/deploy.md</code> file and a <code>.claude/skills/deploy/SKILL.md</code> skill both create <code>/deploy</code>, and documents the optional <code>context: fork</code> frontmatter that runs the skill in a forked subagent instead of inline. https://code.claude.com/docs/en/skills <a class="back" href="#fnref8-11">↩︎</a></li>
+<li id="fn8-12">The skills documentation states that <code>allowed-tools</code> grants permission for the listed tools while the skill is active without restricting which tools are available, and that <code>disallowed-tools</code> removes the listed tools from Claude’s available pool. https://code.claude.com/docs/en/skills <a class="back" href="#fnref8-12">↩︎</a></li>
+<li id="fn8-13">Anthropic’s permission-modes documentation defines the six modes (<code>default</code>, <code>plan</code>, <code>acceptEdits</code>, <code>auto</code>, <code>dontAsk</code>, <code>bypassPermissions</code>), what each auto-approves and the protected paths (<code>.git</code>, <code>.claude</code>, shell profiles) that are never auto-approved in any mode except <code>bypassPermissions</code>. https://code.claude.com/docs/en/permission-modes <a class="back" href="#fnref8-13">↩︎</a></li>
+<li id="fn8-14">Anthropic’s permission-modes documentation describes plan mode as research and propose changes without making them (Claude reads and explores but does not edit source, while permission prompts for reads and commands still apply), lists the ways to enter it (<code>Shift+Tab</code>, the <code>/plan</code> prefix, <code>--permission-mode plan</code>) and the approval options offered when a plan is ready, and notes that approving a plan also names the session from the plan content automatically unless a name was already set. https://code.claude.com/docs/en/permission-modes <a class="back" href="#fnref8-14">↩︎</a></li>
+<li id="fn8-15">Anthropic’s permission-modes documentation notes that an accepted plan names the session, which makes it straightforward to resume. https://code.claude.com/docs/en/permission-modes <a class="back" href="#fnref8-15">↩︎</a></li>
+<li id="fn8-16">Anthropic recommends clarification through an interview for larger features and explicit verification criteria for implementation work. https://code.claude.com/docs/en/best-practices <a class="back" href="#fnref8-16">↩︎</a></li>
+<li id="fn8-17">Anthropic’s documentation for running Claude Code programmatically describes the <code>-p</code> (<code>--print</code>) flag that runs Claude Code non-interactively and exits, and the <code>--output-format</code> options for structured output. https://code.claude.com/docs/en/headless <a class="back" href="#fnref8-17">↩︎</a></li>
+<li id="fn8-18">The Claude Code CLI reference documents <code>--output-format</code> (<code>text</code>, <code>json</code>, <code>stream-json</code>), <code>--json-schema</code> for schema-validated print-mode output, <code>--permission-mode</code> (including <code>dontAsk</code> for locked-down runs), <code>--allowedTools</code> for scoping the permitted tools and <code>--no-session-persistence</code>, which disables session persistence so sessions are not saved to disk; the reference contains no <code>CLAUDE_HEADLESS</code> variable or <code>--batch</code> flag. https://code.claude.com/docs/en/cli-reference <a class="back" href="#fnref8-18">↩︎</a></li>
+<li id="fn8-19">Anthropic’s documentation for running Claude Code programmatically describes <code>--bare</code>, which skips auto-discovery of hooks, skills, plugins, MCP servers, auto memory and <code>CLAUDE.md</code> for faster, reproducible startup, and notes that project rules can be injected with <code>--append-system-prompt-file</code> when needed; the CLI reference documents the print-mode caps <code>--max-turns</code> and <code>--max-budget-usd</code>. https://code.claude.com/docs/en/headless <a class="back" href="#fnref8-19">↩︎</a></li>
+<li id="fn8-20">Anthropic’s documentation for running Claude Code programmatically covers non-interactive execution and its output formats. https://code.claude.com/docs/en/headless <a class="back" href="#fnref8-20">↩︎</a></li>
+<li id="fn8-21">Anthropic’s GitHub Actions documentation describes the official <code>anthropics/claude-code-action</code>, which responds to <code>@claude</code> mentions on pull requests and issues and forwards a prompt and CLI arguments to a non-interactive run, working against the direct API, Amazon Bedrock and Google Vertex AI. https://code.claude.com/docs/en/github-actions <a class="back" href="#fnref8-21">↩︎</a></li>
+<li id="fn8-22">Anthropic’s Claude Code documentation describes a GitLab CI/CD integration, beta at the time of writing and maintained by GitLab, that responds to <code>@claude</code> mentions by running the same non-interactive CLI surface (<code>-p</code>, <code>--permission-mode</code>, <code>--allowedTools</code>) inside GitLab pipelines, with changes flowing through merge requests. https://code.claude.com/docs/en/gitlab-ci-cd <a class="back" href="#fnref8-22">↩︎</a></li>
+<li id="fn8-23">Anthropic’s Claude Code documentation describes using git worktrees to run multiple Claude Code sessions in parallel on different branches of the same repository, each in its own working directory so concurrent changes do not conflict; subagents support an equivalent <code>isolation: worktree</code> option. https://code.claude.com/docs/en/common-workflows <a class="back" href="#fnref8-23">↩︎</a></li>
+<li id="fn8-24">Anthropic’s batch-processing documentation states that the Message Batches API charges 50 per cent of standard prices, that most batches finish within an hour and that requests not completed within 24 hours expire, with expirations becoming more common as demand and request volume rise; each request carries a unique <code>custom_id</code>. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref8-24">↩︎</a></li>
+</ol></section>
+
+</body></html>

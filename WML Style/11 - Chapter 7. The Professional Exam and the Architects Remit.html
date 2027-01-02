@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 7. The Professional Exam and the Architect’s Remit</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<p class="part">Professional (CCAR-P)</p>
+<h1>Chapter 7. The Professional Exam and the Architect’s Remit</h1>
+<figure><img src="images/ch07-chapter-illustration.png" alt=""/></figure>
+<p>Part I taught the Foundations stack: the Claude API, the Agent SDK, Claude Code, MCP, tool use, prompting, structured output and context management. The Professional exam assumes that stack. It does not ask whether you know what a tool call is. It asks whether you can design, justify, operate and govern a production Claude system when constraints compete.</p>
+<p>That is the level shift. Foundations-level work is mostly about recognising the correct mechanism. Professional-level work is about choosing the right mechanism, at the right boundary, with the right evidence and operating model.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Describe what the CCAR-P validates and how it differs from CCAR-F</li>
+<li>Explain the exam format, scoring model and candidate profile</li>
+<li>Name the seven Professional domains and use their weightings to guide study</li>
+<li>Explain why Part II assumes the Foundations stack rather than re-teaching it</li>
+<li>Recognise the architect’s remit across design, integration, evaluation, governance, lifecycle management and operational enablement</li>
+<li>Approach Professional questions as trade-off decisions rather than feature-recall questions</li>
+</ul>
+<h2>What Changes at Professional Level</h2>
+<p>The CCAR-P validates production architecture. Its exam guide frames the minimally qualified candidate as an experienced practitioner operating in an architect-level role. That person designs, implements and governs Claude-powered systems in production, translating business requirements into scalable, secure and reliable architectures rather than experimenting with one prompt in isolation.<a class="fnref" id="fnref12-1" href="#fn12-1"><sup>1</sup></a></p>
+<p>That distinction matters. A Foundations answer might say, “Expose the refund API as a tool.” A Professional answer asks a longer list of questions. Should that tool be exposed to this agent at all? Under which identity? With which authorisation checks, which validation rules and which monitoring fields? And which human approval step comes before money moves?</p>
+<p>The same movement runs through every topic in Part I. The mechanism does not change; the question asked about it does.</p>
+<p><strong>Table 7-1. The same topic asked at each level</strong></p>
+<table>
+<thead>
+<tr><th>Foundations question</th><th>Professional question</th></tr>
+</thead>
+<tbody>
+<tr><td>How does tool use work?</td><td>Which tools should this workflow expose, and under whose authority?</td></tr>
+<tr><td>How do you structure a prompt?</td><td>Which instructions are stable, which inputs are untrusted and what belongs outside the prompt?</td></tr>
+<tr><td>How do you manage context?</td><td>Which context should be eager, retrieved, cached, compacted or delegated?</td></tr>
+<tr><td>How do you get structured output?</td><td>What validates the fields before a downstream system acts on them?</td></tr>
+<tr><td>How do you run Claude Code?</td><td>How does a team version workflows, permissions, hooks and CI automation?</td></tr>
+<tr><td>How do you evaluate an output?</td><td>Which metrics decide launch, rollback, routing and stakeholder expectations?</td></tr>
+</tbody>
+</table>
+<p>Read that table as a self-test. If you cannot answer the left column, review Part I before continuing, starting with the stack and the five domains as <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-foundations">Chapter 1</a> lays them out. If you can answer the left column but stall on the right, you are in the right place: Part II is about turning mechanisms into governed systems.</p>
+<p>This is why Part II assumes rather than recaps. The four technologies and how they compose are <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-foundations">Chapter 1</a>’s subject, and Part II treats that composition as settled.</p>
+<ul>
+<li>When a Professional chapter mentions <code>stop_reason</code>, it assumes you already know why natural-language completion is not a control signal.</li>
+<li>When it mentions MCP, it assumes you understand tools, resources, prompts, transports and the distinction between protocol and product.</li>
+<li>When it discusses Claude Code, it assumes you know project instructions, skills, slash commands, hooks and CI-safe configuration.</li>
+</ul>
+<p>Re-teaching that stack would spend the Professional chapters on recap and leave no room for the step up in scope.</p>
+<p>That step runs from one mechanism to an end-to-end system, from local correctness to monitored production behaviour and from “the tool schema is valid” to “this tool should be exposed to this agent, under this identity, with this output shape, for this workload”.</p>
+<p>Professional work also has more stakeholders, and they do not want the same thing. A product leader cares about customer experience. A security reviewer cares about data flow and tool authority. A compliance team cares about retention, disclosure and deployment boundaries. An operations team cares about runbooks, p95 latency and incidents. Each of those concerns can veto a design that satisfies the others, and the architect has to turn all of them into a system that can actually run. That is why so few Professional answers are simply “correct”: they are correct given a constraint the scenario has named, and a different constraint would change them.</p>
+<p>Restraint is therefore the recurring theme. The right design is often smaller than the tempting one: fewer tools, narrower permissions, clearer metrics, a simpler workflow, a more explicit human gate or a return to discovery before implementation. The engineer’s instinct is to add capability. The architect’s instinct is to ask what the added capability costs in authority, latency, evidence and oversight, and whether the requirement actually needs it.</p>
+<h2>The Shape of the Exam</h2>
+<p>The published guide sets out the format.<a class="fnref" id="fnref12-2" href="#fn12-2"><sup>2</sup></a> The CCAR-P contains 63 items in 120 minutes. As with Foundations, it is a mix of multiple-choice and multiple-response, with each item stating how many responses to select. Scores are reported on a 100 to 1,000 scale with 720 as the cut, and the score report adds per cent correct by domain. The fee is $175 at the time of writing, before any partner-tier discount is applied at checkout.</p>
+<p>The exam targets mid- to senior-level solution architects, AI/ML engineers, technical leads and senior software engineers. The guide’s recommended experience has four parts:</p>
+<ul>
+<li>a foundation in software engineering practice;</li>
+<li>around three years in systems architecture or platform engineering;</li>
+<li>at least six months of hands-on work with Claude or comparable LLM-based systems in production;</li>
+<li>experience delivering end-to-end systems from discovery through to operation.</li>
+</ul>
+<p>Passing CCAR-F is useful background but is not a formal prerequisite. The Professional exam simply assumes the Foundations material and builds on it.</p>
+<p>Registration runs through the Anthropic Partner Academy and delivery through Pearson VUE, either at a test centre or online proctored. The credential is valid for twelve months. Renewing on time means reviewing what has changed and completing a free, non-proctored assessment on the Partner Academy. Letting it lapse means retaking the full exam at full fee. Operational details can change, so verify booking access, fee, validity, renewal and retake policy on Anthropic’s certification pages before scheduling.<a class="fnref" id="fnref12-3" href="#fn12-3"><sup>3</sup></a></p>
+<p>The timing gives you a little under two minutes per item. That is enough time to read carefully, but not enough to redesign the whole system in your head. The skill is to find the controlling constraint quickly. Look for words such as unauthorised, missing evidence, latency SLA, regulated, over-broad tools, no evaluation data, ambiguous category or production incident. Each of those words narrows the design space before you read the options, and the option that answers the named constraint usually beats the option that is generally good practice.</p>
+<p>Multiple-response items need a different discipline from single-answer items. If the item says to select two responses, select the two responses that together answer the whole scenario. One response may fix the root cause while the other supplies the measurement, governance or handoff step that makes the fix operable. Assess each response against the stated requirements; two valid actions can address the same cause, so answer shape alone does not decide correctness.</p>
+<p>Do not spend study time memorising volatile model identifiers, exact prices or release-history details, because those change. Study decisions that survive version changes: when to route by model tier, when to cache stable context, when to use retrieval, when to narrow tools, when to escalate to a human and when the right answer is to define metrics before touching the implementation.</p>
+<h2>The Seven Domains</h2>
+<p>The Professional blueprint has seven domains. The weightings are approximate, but they are the best guide to study time.</p>
+<p><strong>Table 7-2. The seven CCAR-P domains</strong></p>
+<table>
+<thead>
+<tr><th>Domain</th><th>Focus</th><th>Weighting</th></tr>
+</thead>
+<tbody>
+<tr><td>Solution Design &amp; Architecture</td><td>Business translation, architecture patterns, decomposition and multi-agent design</td><td>17 per cent</td></tr>
+<tr><td>Claude Models, Prompting &amp; Context Engineering</td><td>Model choice, prompts, guardrails, context and prompt reuse</td><td>13 per cent</td></tr>
+<tr><td>Integration</td><td>Tool configuration, auth, RAG, retrieval, observability and protocols</td><td>19 per cent</td></tr>
+<tr><td>Evaluation, Testing &amp; Optimization</td><td>Metrics, datasets, A/B testing, diagnosis, cost, latency and monitoring</td><td>16 per cent</td></tr>
+<tr><td>Governance, Safety &amp; Risk Management</td><td>Guardrails, risks, HITL, compliance and ethical AI</td><td>14 per cent</td></tr>
+<tr><td>Stakeholder Communication &amp; Lifecycle Management</td><td>Discovery, trade-off communication, documentation, handoff and iteration</td><td>14 per cent</td></tr>
+<tr><td>Developer Productivity &amp; Operational Enablement</td><td>Team tooling, Claude Code workflows, debugging and operations</td><td>7 per cent</td></tr>
+</tbody>
+</table>
+<p>Integration is the largest domain because production Claude systems rarely fail only inside the model call. They fail at boundaries: the wrong data is retrieved, the tool surface is too broad, credentials cross trust boundaries, monitoring records tokens but not task completion, or context is loaded monolithically until the model becomes expensive and less accurate.</p>
+<p>Solution Design and Evaluation follow closely. Together with Integration, they form the centre of gravity for Part II: design the right system, integrate it cleanly and measure whether it works. Governance and stakeholder lifecycle are not softer side topics. They are what keep the system deployable in regulated, budgeted, human organisations.</p>
+<p>The seven domains group into three clusters, and the clusters are more useful than the list when you are reasoning under time pressure.</p>
+<ul>
+<li>Solution Design, Models and Integration form the <strong>build-design cluster</strong>: they decide what system exists.</li>
+<li>Evaluation and Governance form the <strong>assurance cluster</strong>: they decide whether the system is reliable, safe and compliant.</li>
+<li>Stakeholder Lifecycle and Developer Enablement form the <strong>delivery cluster</strong>: they decide whether the system can be handed to people and kept working.</li>
+</ul>
+<p>A scenario that looks like a design question often turns out to be an assurance or delivery question in disguise. Naming the cluster first stops you from reaching for an architecture change when the missing piece is a metric, an owner or a runbook.</p>
+<h2>The Architect’s Remit</h2>
+<p>The blueprint divides this work one way, for scoring. The role divides it differently, because one person carries the through-line from business problem to system in operation, and that through-line is what the remit describes.</p>
+<p><strong>Business translation.</strong> A stakeholder does not usually ask for “a Claude agent with RAG and MCP”. They ask for faster claims review, lower support backlog, better code review coverage or safer knowledge retrieval. The architect translates that goal into task boundaries, success criteria, interaction design, risk controls and an implementation pattern.</p>
+<p><strong>System design.</strong> The architect chooses between an augmented LLM, a deterministic workflow, an orchestrator-worker design and a more autonomous agent. The correct answer usually starts with the simplest architecture that satisfies the requirement, then adds autonomy only where the problem shape requires it.</p>
+<p><strong>Integration design.</strong> Production systems need data, tools, permissions, monitoring and failure handling. The architect decides when to expose a capability through MCP, when a direct API call is cleaner, when RAG belongs in the request path and when progressive discovery beats a large static context.</p>
+<p><strong>Evaluation and optimisation.</strong> A system is not production-ready because a demo worked once. The architect defines metrics, builds evaluation datasets, compares variants, diagnoses failures and decides which lever to pull first when quality, cost and latency conflict.</p>
+<p><strong>Governance and safety.</strong> The architect identifies failure modes, places guardrails at multiple layers, designs human review where consequence demands it and aligns the system to privacy, healthcare, public-sector or enterprise requirements.</p>
+<p><strong>Lifecycle support.</strong> The architect communicates trade-offs, documents the design, guides implementation, handles feedback loops and ensures the system can be monitored and improved after release.</p>
+<p>That remit means the architect is accountable for more than the first correct answer. They decide who owns the prompt after launch, which team can approve a tool change, how a new policy document enters retrieval, how an incident is reviewed and which metric tells stakeholders the system is still worth running. Those decisions have no model parameter attached to them, which is exactly why they belong to the architect rather than to the implementation.</p>
+<p>The remit also includes saying no. If the problem is a deterministic rule, use code. If the data source is not trusted, fix the source boundary before adding reasoning. If stakeholders cannot define success, pause implementation. If a proposed automation would make a high-stakes decision with no review, change the workflow. Refusing the wrong build is architectural work, not obstruction: in more than one kind of scenario, the strongest available answer is to go back a step rather than forward.</p>
+<h2>How to Answer Professional Questions</h2>
+<p>Unsound Professional-level designs are typically overbuilt, under-governed or poorly measured. The recurring shapes are worth knowing by sight, because a plausible action attached to the wrong root cause leaves the defect unresolved.</p>
+<p><strong>Table 7-3. Professional-level design errors</strong></p>
+<table>
+<thead>
+<tr><th>Tempting design</th><th>Why it tempts</th><th>Why it fails</th></tr>
+</thead>
+<tbody>
+<tr><td>Use the most capable model everywhere</td><td>Maximises reasoning headroom</td><td>Ignores cost, latency and task routing</td></tr>
+<tr><td>Put the whole knowledge base in context</td><td>Avoids retrieval design</td><td>Wastes tokens and can bury relevant evidence</td></tr>
+<tr><td>Expose every backend endpoint as a tool</td><td>Looks complete</td><td>Creates capability bloat and selection ambiguity</td></tr>
+<tr><td>Tune prompts before defining metrics</td><td>Feels fast</td><td>Optimisation has no target</td></tr>
+<tr><td>Add human review to every output</td><td>Sounds safe</td><td>Destroys throughput and ignores risk-proportionate controls</td></tr>
+<tr><td>Add monitoring or logging to the failing system</td><td>Feels responsible and low-risk</td><td>Observation is not remediation; the system still produces the wrong result</td></tr>
+<tr><td>Cite compliance labels without system boundaries</td><td>Sounds enterprise-ready</td><td>Compliance depends on data flow, deployment, contracts, logging and access control</td></tr>
+</tbody>
+</table>
+<p>Working out which of these a scenario is offering takes a procedure. Ask four questions of the scenario, in order, before you look hard at the options:</p>
+<ol>
+<li>What is the business outcome?</li>
+<li>Which architecture is the simplest one that can meet it?</li>
+<li>Where are the trust, cost, latency and quality boundaries?</li>
+<li>How will the team know, after launch, whether the system is still working?</li>
+</ol>
+<p>The questions narrow the field. Four heuristics then break the ties, and close calls usually come down to one of them. They are not exam objectives, and you will not find them in the guide. They are working rules distilled from building and reviewing these systems.</p>
+<p><strong>Constrain, don’t add.</strong> If the failure comes from too much authority, reduce the authority. Remove tools that are not needed. Narrow credentials. Scope retrieval. Return smaller tool results. Add validation before action. More monitoring or a stronger model may help later, but they do not fix an over-broad boundary: the system will simply make the same unauthorised call with better telemetry.</p>
+<p><strong>Prompts suggest; systems enforce.</strong> Use prompts for role, tone, evidence rules and refusal behaviour. Use tools, schemas, authorisation checks, redaction, workflow states and human gates for non-negotiable rules. The test is what happens on the run where the model does not comply. If the answer is “nothing stops it”, the rule was in the wrong layer.</p>
+<p><strong>Fix the earliest layer.</strong> A RAG system that never retrieves the right document does not need a stronger final-answer prompt first. A workflow with no success criteria does not need A/B testing first. A tool that accepts unsafe arguments does not need a nicer summary first. Trace the failure back to the first layer that produced something wrong, and repair that layer; downstream fixes at best mask the symptom.</p>
+<p><strong>Match the remedy to the failure, and never mistake observing for fixing.</strong> Prompt caching fixes repeated-prefix cost. It does not fix hallucination. Few-shot examples can clarify category boundaries. They do not enforce compliance. A stronger model can improve hard reasoning. It does not grant missing evidence.</p>
+<p>The sharpest form of this mismatch is instrumentation. Monitoring, logging, dashboards and alerts make a failure visible. But a “broken production system” scenario has already told you the system is broken, so an observation-only option changes nothing about the output. Add instrumentation alongside the real remedy, never in place of it.</p>
+<p>These heuristics do not replace domain knowledge. They keep domain knowledge from being misapplied under time pressure. Most wrong Professional answers are not absurd; they are competent responses to a problem the scenario did not pose.</p>
+<h2>Study Strategy</h2>
+<p>Use the domain weights to allocate study time, not to ignore smaller domains. Developer Productivity is only 7 per cent, but it can still decide whether you recognise a team enablement problem rather than a product architecture problem. Stakeholder Lifecycle is 14 per cent, and it often changes the correct next step: if requirements are missing, the answer is not “choose a stronger model” or “add RAG”, it is structured discovery. Practise combining domains when a scenario needs both an engineering change and an operating decision.</p>
+<p>Within that allocation, study by scenario, not by glossary. For each domain, take one production situation and trace it end to end.</p>
+<ul>
+<li>A support agent should force you to decide taxonomy, routing, tools, retrieval, escalation, metrics, monitoring and stakeholder expectations.</li>
+<li>A legal summarisation workflow should force you to decide evidence handling, citation requirements, expert review, latency tolerance and audit records.</li>
+<li>A developer-productivity workflow should force you to decide team configuration, permissions, CI mode, hooks and debugging traces.</li>
+</ul>
+<p>After each scenario, ask what would fail first in production. Would the model lack context? Would the tool have too much authority? Would the metric reward the wrong behaviour? Would the stakeholder expect full automation where review is required? Would the implementation team accidentally widen a trust boundary?</p>
+<p>Use original practice questions alongside hands-on work. Building and debugging a tool-using RAG assistant gives concrete experience of retrieval misses, tool validation and monitoring gaps. Questions then test whether that experience transfers to another situation. Review the evidence for each decision rather than memorising an answer pattern.</p>
+<p>Your own build history is the best available substitute for the systems you have not built. Take one agent, one RAG workflow, one Claude Code automation and one evaluation run you have actually touched. For each, write the business goal, the architecture pattern, the tool boundary, the metric, the failure you saw and the fix you chose. That exercise gives you concrete memories to draw on when an item describes a broken production system. It also exposes gaps quickly: if you cannot name the metric or the owner for a workflow you built, you have found a Professional-level weakness to review.</p>
+<p>The point is not to memorise your own implementation. The point is to practise moving between mechanism and architecture. A command you once ran becomes a team workflow question. A prompt you tuned becomes a success-criteria question. A retrieval miss becomes an indexing, chunking or source-ownership question. That is the mental movement the CCAR-P expects.</p>
+<p>When you revise a domain, make one page of failure-to-fix mappings. The rows below are a starting set rather than a complete one; extend them from your own build history as you work through Part II.</p>
+<p><strong>Table 7-4. Failure-to-fix mappings, as a starting page</strong></p>
+<table>
+<thead>
+<tr><th>Domain</th><th>Failure</th><th>First fix</th></tr>
+</thead>
+<tbody>
+<tr><td>Integration</td><td>Capability bloat</td><td>Least privilege</td></tr>
+<tr><td>Integration</td><td>Identifier misses in retrieval</td><td>Hybrid retrieval</td></tr>
+<tr><td>Integration</td><td>Raw personal data in tool results</td><td>Projection and redaction</td></tr>
+<tr><td>Evaluation</td><td>Vague goals</td><td>SMART criteria</td></tr>
+<tr><td>Evaluation</td><td>Inconsistent outputs</td><td>Evaluation cases</td></tr>
+<tr><td>Evaluation</td><td>Shallow reasoning on hard cases</td><td>Effort setting or model routing</td></tr>
+<tr><td>Governance</td><td>Prompt injection</td><td>Untrusted-content handling</td></tr>
+<tr><td>Governance</td><td>High-stakes actions</td><td>Human review</td></tr>
+</tbody>
+</table>
+<p>Finally, practise explaining the trade-off aloud. If you cannot explain why an answer improves quality while costing latency, or lowers risk while reducing automation, you probably have not reached Professional-level understanding yet.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Professional study assumes the Foundations stack.</strong> Part II uses the API, Agent SDK, Claude Code and MCP as established knowledge. Its emphasis is choosing boundaries, evidence and operating responsibilities for a production system rather than repeating how each mechanism works.</li>
+<li><strong>The level shift is from mechanism to accountable design.</strong> A tool invocation becomes a question of authority, a context strategy becomes an evidence decision and a structured field becomes a downstream validation obligation. Evaluate the complete workflow and its consequences.</li>
+<li><strong>The public guide defines the examination format.</strong> It specifies 63 items in 120 minutes, with multiple-choice and multiple-response questions. Each item states how many responses to select; the passing score is 720 on a scaled range of 100 to 1,000.</li>
+<li><strong>Recommended experience is distinct from eligibility.</strong> The guide describes architecture and production LLM experience but sets no mandatory prerequisites. This book nevertheless assumes Foundations understanding, so gaps in the underlying mechanisms should be resolved before tackling the Professional design decisions.</li>
+<li><strong>Certification logistics need a current check.</strong> The public guide describes Partner Academy registration, Pearson VUE delivery and twelve-month validity, with an on-time renewal assessment. Verify scheduling, fees and renewal conditions against programme rules before relying on a printed description.</li>
+<li><strong>Seven weighted domains distribute the study effort.</strong> The guide assigns solution design 17 per cent, models and context 13, integration 19, evaluation 16, governance 14, stakeholder lifecycle 14 and developer productivity 7. Prepare across the whole blueprint rather than only its largest domain.</li>
+<li><strong>The three study clusters connect the lifecycle.</strong> Build-design establishes the system, assurance establishes whether it is reliable and controlled and delivery establishes whether others can operate it. These are the chapter’s organising groups, not additional domains in the published blueprint.</li>
+<li><strong>The architect’s remit includes declining an unsuitable build.</strong> Discovery, design, implementation guidance, measurement, governance and operation form one responsibility. If the data, control boundary or business case cannot support the requested automation, reducing scope can be the correct architectural decision.</li>
+<li><strong>Find the controlling constraint before comparing designs.</strong> Identify the missing evidence, excessive authority, quality threshold or latency requirement. For multiple-response practice, assess each proposed action against the complete requirement rather than assuming that one generally useful intervention answers the whole situation.</li>
+<li><strong>Match the remedy to the failing layer.</strong> Narrow excessive capability, enforce mandatory conditions outside prompts and repair the earliest demonstrated cause. Monitoring supplies evidence for diagnosis and verification; by itself, it does not change the behaviour that produced the failure.</li>
+<li><strong>Study scenarios as connected engineering decisions.</strong> Trace a workflow through data, tools, retrieval, review, measurement and ownership, then identify what would fail first. Combine domains where a technical change needs governance or handoff before it can operate safely.</li>
+<li><strong>Build history makes revision concrete.</strong> Record the goal, pattern, authority boundary, metric, failure and remedy for implemented systems. Use original practice questions and failure-to-fix notes to test whether experience transfers and explain each trade-off aloud.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-solution-design">Chapter 8</a> begins Professional solution design by translating business requirements into bounded architectures with measurable success criteria.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>What does the CCAR-P add beyond CCAR-F?</strong> Answer in terms of architectural scope, not tool names.</li>
+<li><strong>Why is Integration the largest Professional domain?</strong> Give two examples of failures that happen at system boundaries rather than inside a prompt.</li>
+<li><strong>A stakeholder asks for an “AI agent” to reduce support backlog.</strong> What questions should the architect ask before accepting that an agent is the right pattern?</li>
+<li><strong>Why is “use the most capable model for every step” a weak Professional answer?</strong></li>
+<li><strong>What makes human review risk-proportionate rather than merely cautious?</strong></li>
+<li><strong>Name the seven CCAR-P domains, group them into the three clusters and identify which three should receive the most study time.</strong></li>
+<li><strong>A broken workflow has an over-broad tool list and frequent wrong tool calls.</strong> Why is “add more monitoring” weaker than constraining the tool surface?</li>
+<li><strong>A RAG assistant answers from general knowledge because the right policy never reaches context.</strong> Which heuristic points to the first fix?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn12-1">Anthropic’s <em>Claude Certified Architect – Professional Exam Guide</em> is the authoritative reference for candidates. It publishes the credential’s purpose, intended audience, the minimally qualified candidate profile and recommended experience, the seven-domain blueprint and weightings, exam format and scoring, policies and worked sample questions. Download the current version from the certification page before booking. https://www.anthropic.com/learn <a class="back" href="#fnref12-1">↩︎</a></li>
+<li id="fn12-2">The same guide publishes the exam format: the item count, the time limit, how the exam is delivered and the scoring model. https://www.anthropic.com/learn <a class="back" href="#fnref12-2">↩︎</a></li>
+<li id="fn12-3">Anthropic’s learning page is the public starting point for current certification access and training information. https://www.anthropic.com/learn <a class="back" href="#fnref12-3">↩︎</a></li>
+</ol></section>
+
+</body></html>

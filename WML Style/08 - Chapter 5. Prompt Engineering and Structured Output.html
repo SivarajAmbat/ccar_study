@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 5. Prompt Engineering and Structured Output</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 5. Prompt Engineering and Structured Output</h1>
+<figure><img src="images/ch05-chapter-illustration.png" alt=""/></figure>
+<p>This domain, at around 20 per cent of the exam, is not about clever prompts. It is about building a production system in which prompts produce reliable, verifiable, structured output at scale. That distinction is the whole point: a prompt that works ninety-five per cent of the time in a chat window fails catastrophically across ten thousand invoices overnight.</p>
+<p>This chapter covers explicit criteria and false-positive control, few-shot examples that transfer judgement, the priority order for improving output, guaranteed structured output through constrained decoding and schema design, and the extraction patterns that handle real documents gracefully. The unifying lesson, made explicit at the end, is that you are building a reliable system around a fallible model. “Tell it to be more careful” is therefore almost never the answer.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Replace vague instructions with explicit report and skip lists, and prevent trust collapse</li>
+<li>Write few-shot examples that transfer judgement, and apply the improvement priority order</li>
+<li>Use extended thinking and model selection deliberately</li>
+<li>Guarantee structured output with constrained decoding (<code>output_config.format</code>, strict tool use) and the required-plus-nullable pattern</li>
+<li>Distinguish schema-guaranteed syntax from semantically validated content, and know the schema’s limits</li>
+<li>Design extraction pipelines with <code>null</code> for absence, semantic validation and stratified sampling</li>
+<li>Match the fix to the failure</li>
+</ul>
+<h2>Explicit Criteria and False Positives</h2>
+<p>This domain’s failures surface first wherever a model generates feedback at scale. The case worth working through is an automated code reviewer running in continuous integration. It inspects every pull request, reports what it finds and is judged almost entirely on how rarely it cries wolf. The first lever there is also the cheapest: the wording of the instruction itself.</p>
+<p>Vague instructions such as “be thorough” or “review carefully” produce inconsistent results because the model interprets them differently each time.<a class="fnref" id="fnref9-1" href="#fn9-1"><sup>1</sup></a> In that pipeline, which processes hundreds of pull requests, the ambiguity turns into inconsistency, false positives and missed findings.</p>
+<p>The concrete tool is a <strong>report list</strong> paired with a <strong>skip list</strong>:</p>
+<ul>
+<li>The <strong>report list</strong> defines exactly what counts as a finding, such as SQL injection, null dereference, resource leak or race condition, each precisely defined.</li>
+<li>The <strong>skip list</strong> defines what to ignore, such as style, naming or comments.</li>
+<li>The <strong>trust rule</strong> says noisy categories are refined, disabled and re-enabled only once precise; they are not filtered by the model’s unvalidated self-reported confidence.</li>
+</ul>
+<p>Explicit criteria fix the categories being assessed and make the review easier to evaluate. The model still applies probabilistic judgement within them; a rubric does not make its decisions deterministic.</p>
+<p>A prompt may grow to hold criteria, the material under review and the input together. Separating those parts with XML tags such as <code>&lt;instructions&gt;</code>, <code>&lt;context&gt;</code> and <code>&lt;input&gt;</code>, with examples wrapped in <code>&lt;example&gt;</code> tags, keeps them from bleeding into one another. It is the standard way to structure a complex prompt unambiguously.<a class="fnref" id="fnref9-2" href="#fn9-2"><sup>2</sup></a></p>
+<p>There is a failure mode important enough to recognise on sight. If a review tool emits many false positives, developers stop reading its output and miss the genuine findings. One noisy category destroys trust in every category. This is <strong>trust collapse</strong>, and it reframes false positives as corrosive rather than merely annoying.</p>
+<div class="note warning">
+<p>The counter-intuitive but correct remedy is sometimes to <em>disable</em> a noisy category: fewer categories with high precision beat many with low precision. Retain an appropriate alternative review path while the category is disabled. Raising an unvalidated “confidence threshold” does not repair vague criteria: ninety-five per cent self-reported confidence does not establish ninety-five per cent accuracy. Sharpen the criteria and skip lists, measure category performance and re-enable once the quality requirement is met. A calibrated threshold can then help prioritise findings if labelled evaluation shows that it meets the required precision and recall; <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> develops that evidence. Do not hide genuine findings merely to reduce visible noise.</p>
+</div>
+<h2>Few-Shot, Reasoning and the Priority Order</h2>
+<p>Few-shot examples are the right tool when you need the model to follow a specific output format, reasoning pattern or decision boundary, and their anatomy repays precision. A good example has three parts, and the middle one is what transfers judgement.</p>
+<p><strong>Table 5-1. Few-shot example anatomy</strong></p>
+<table>
+<thead>
+<tr><th>Element</th><th>Job</th><th>Architectural distinction</th></tr>
+</thead>
+<tbody>
+<tr><td>Input</td><td>Shows the source case the model must handle</td><td>Use realistic cases, not toy fragments</td></tr>
+<tr><td>Reasoning</td><td>Shows how to think about the case</td><td>This transfers judgement; format-only examples do not</td></tr>
+<tr><td>Output</td><td>Shows the required response shape</td><td>Teaches structure and wording</td></tr>
+<tr><td>Count</td><td>Gives enough signal without wasting tokens</td><td>Anthropic’s general guidance is three to five examples; favour fewer, well-chosen boundary cases over more obvious ones</td></tr>
+<tr><td>Boundary cases</td><td>Shows where the decision changes</td><td>A case one day past the refund window teaches more than another obvious approval</td></tr>
+</tbody>
+</table>
+<p>Examples should target <strong>boundary cases</strong>:<a class="fnref" id="fnref9-3" href="#fn9-3"><sup>3</sup></a> a clearly eligible refund, a clearly ineligible one and a case one day past the policy window. Obvious cases teach the format; boundary cases teach the decision process.</p>
+<p>Where the examples sit is itself a placement decision. When the output format is stable across requests, the examples belong in the system prompt. There they form part of the cacheable prefix and can be reused when caching is configured and hits; requests still carry the prefix, and reads incur their applicable charge (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>). When the examples vary per request, they belong in the user turn, after the cached prefix, so that changing them does not invalidate the cache on every call.</p>
+<p>When output quality is not good enough, there is a specific order of remedies. The discipline is to reach for the cheapest effective one first:</p>
+<ol>
+<li>improve tool descriptions (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a>),</li>
+<li>then refine the system prompt with categorical criteria,</li>
+<li>then add few-shot examples.<a class="fnref" id="fnref9-4" href="#fn9-4"><sup>4</sup></a></li>
+</ol>
+<p>So the most effective first step is almost never few-shot examples; they are the costly third resort.</p>
+<p>The broader rule is to match the lever to the failure before spending more tokens.</p>
+<p><strong>Table 5-2. Matching the first lever to the failure</strong></p>
+<table>
+<thead>
+<tr><th>When the problem is…</th><th>First lever</th><th>Avoid</th></tr>
+</thead>
+<tbody>
+<tr><td>The model chooses the wrong tool</td><td>Improve tool descriptions</td><td>Adding examples before the tool is understandable</td></tr>
+<tr><td>The model reports the wrong kind of issue</td><td>Refine criteria and skip lists</td><td>Asking it to be more careful</td></tr>
+<tr><td>The model misses a decision boundary</td><td>Add boundary-focused few-shot examples</td><td>More obvious examples</td></tr>
+<tr><td>The task needs multi-step reasoning</td><td>Use extended or adaptive thinking</td><td>Using thinking for simple batch extraction</td></tr>
+<tr><td>The task is simple extraction or routing</td><td>Use a smaller model and low effort</td><td>The most powerful model for everything</td></tr>
+<tr><td>The work is non-blocking and single-turn</td><td>Use the Message Batches API</td><td>Batching a result someone is waiting for</td></tr>
+</tbody>
+</table>
+<p>One lever the table deliberately omits is sampling temperature. When classification is inconsistent, lowering the temperature is not the fix. It controls randomness, not the decision rule, and the current API does not accept non-default <code>temperature</code>, <code>top_p</code> or <code>top_k</code> values in any case. The lever for inconsistent judgement is few-shot examples with reasoning, which teach the decision itself.</p>
+<p>Two further levers round out the domain. The first is <strong>thinking</strong>: a private reasoning space the model works through before its visible answer. It improves quality on complex, multi-step problems such as security reviews and architectural assessments, and it is unjustified for simple or high-throughput tasks like batch extraction. It is distinct from few-shot, which teaches a format, and a task needing both should use both.<a class="fnref" id="fnref9-5" href="#fn9-5"><sup>5</sup></a></p>
+<p>On current models, that reasoning space is exposed through <strong>adaptive thinking</strong>, where the model decides when and how deeply to reason. It is enabled explicitly on the request and tuned by an <code>effort</code> setting of <code>low</code>, <code>medium</code> or <code>high</code>, carried in <code>output_config</code> rather than in a <code>thinking</code> block. The setting <code>low</code> suits simple, high-throughput work such as batch extraction and routing. The setting <code>high</code>, the default, suits complex review and code generation, and higher tiers exist for the most demanding long-horizon work.</p>
+<p>The older approach of setting a manual token budget for thinking is not accepted on the newest models, which reject it. There is also no <code>max_thinking_tokens</code> API parameter to reach for; that name is a Claude Code environment variable, not an API field.<a class="fnref" id="fnref9-6" href="#fn9-6"><sup>6</sup></a></p>
+<p>The second lever is <strong>model selection</strong>, which matches model tier to task. Use smaller, faster, cheaper models for classification, extraction and routing, and larger models for complex reasoning and code generation.<a class="fnref" id="fnref9-7" href="#fn9-7"><sup>7</sup></a> A common pattern routes with a small model and works with a larger one, and different subagents can use different models via <code>AgentDefinition.model</code> (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>). “Use the most powerful model for everything” is almost always wrong. It is an over-engineering trap: a simple extraction that works on a small model gains only cost and latency from a large one.</p>
+<p>Model tier sets one cost axis. <em>When</em> the answer is needed sets another, and it is a separate decision. For non-blocking, single-turn work, such as nightly invoice runs or bulk back-catalogue processing, the <strong>Message Batches API</strong> processes the same requests asynchronously at half the standard token price, with unfinished requests expiring at 24 hours.</p>
+<p>“Single-turn” is about the <em>caller</em>, not the model. A batch request can still call tools and produce a final answer within itself. What it cannot do is the multi-turn, client-driven loop where the caller inspects intermediate results and sends follow-ups. Anything a user or a pipeline is waiting on belongs on the standard API. The choice turns on the workload’s shape, not on the prompt or the model.<a class="fnref" id="fnref9-8" href="#fn9-8"><sup>8</sup></a></p>
+<h2>Structured Output</h2>
+<p>When the failure is not poor judgement but invalid shape, the remedy moves from prompt design to generation-time enforcement.</p>
+<p>When a model’s output must feed a downstream system, it has to be structured and valid every time, not most of the time. The mechanism that delivers this is <strong>constrained decoding</strong> (grammar-constrained sampling). The API compiles your schema into a grammar and enforces it <em>during token generation</em>, so the model cannot emit output that breaks the schema in the first place. It is a generation-time guarantee, not post-hoc validation, which is what makes “valid every time” achievable rather than aspirational.<a class="fnref" id="fnref9-9" href="#fn9-9"><sup>9</sup></a> Two first-class features expose it, and they are what you reach for when structured output must be <em>guaranteed</em>.</p>
+<p><strong>JSON outputs</strong> via <code>output_config.format</code> attach a JSON schema to the request. Claude’s response text is then guaranteed to be valid JSON matching it: no tool call, no parsing errors, no retry loop, with the structured data arriving directly in the response content.</p>
+<p><strong>Strict tool use</strong> via <code>strict: true</code> on a tool definition guarantees the other direction. The model’s <em>tool-call inputs</em> conform to the tool’s <code>input_schema</code> exactly, so a booking function expecting <code>passengers: 2</code> never receives <code>"two"</code> or <code>"2"</code>.<a class="fnref" id="fnref9-10" href="#fn9-10"><sup>10</sup></a></p>
+<p><strong>Table 5-3. Structured-output mechanisms</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Guarantees</th><th>Applies to</th><th>Use when</th><th>Design risk</th></tr>
+</thead>
+<tbody>
+<tr><td><code>output_config.format</code></td><td>Response text is valid JSON matching the schema</td><td>Claude’s final response</td><td>A downstream system consumes the answer directly</td><td>Treating a fake tool as the best answer</td></tr>
+<tr><td><code>strict: true</code></td><td>Tool-call inputs match the tool’s <code>input_schema</code></td><td>Arguments sent to a tool</td><td>A function call must receive type-safe parameters</td><td>Confusing tool-call input validity with final response validity</td></tr>
+<tr><td>Both together</td><td>Tool inputs and final response are schema-enforced</td><td>Agentic workflows with tools and structured final output</td><td>You need end-to-end schema enforcement</td><td>Assuming they are alternatives rather than complementary</td></tr>
+</tbody>
+</table>
+<h3>Constrained Decoding</h3>
+<p>A single request can use <code>output_config.format</code> for the final response shape and <code>strict: true</code> on its tools for every tool call, giving end-to-end schema enforcement.<a class="fnref" id="fnref9-11" href="#fn9-11"><sup>11</sup></a></p>
+<p>Concretely, <code>output_config.format</code> attaches a JSON schema to the request, and the response text comes back as schema-valid JSON with no tool call and no parsing step:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="p">{</span>
+<span class="linenos"> 2 </span>  <span class="nt">"output_config"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 3 </span>    <span class="nt">"format"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 4 </span>      <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"json_schema"</span><span class="p">,</span>
+<span class="linenos"> 5 </span>      <span class="nt">"schema"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 6 </span>        <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"object"</span><span class="p">,</span>
+<span class="linenos"> 7 </span>        <span class="nt">"properties"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 8 </span>          <span class="nt">"invoice_number"</span><span class="p">:</span> <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"string"</span> <span class="p">},</span>
+<span class="linenos"> 9 </span>          <span class="nt">"total_amount"</span><span class="p">:</span>   <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"number"</span> <span class="p">},</span>
+<span class="linenos">10 </span>          <span class="nt">"due_date"</span><span class="p">:</span>       <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"string"</span><span class="p">,</span> <span class="s2">"null"</span><span class="p">],</span> <span class="nt">"format"</span><span class="p">:</span> <span class="s2">"date"</span> <span class="p">}</span>
+<span class="linenos">11 </span>        <span class="p">},</span>
+<span class="linenos">12 </span>        <span class="nt">"required"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"invoice_number"</span><span class="p">,</span> <span class="s2">"total_amount"</span><span class="p">,</span> <span class="s2">"due_date"</span><span class="p">],</span>
+<span class="linenos">13 </span>        <span class="nt">"additionalProperties"</span><span class="p">:</span> <span class="kc">false</span>
+<span class="linenos">14 </span>      <span class="p">}</span>
+<span class="linenos">15 </span>    <span class="p">}</span>
+<span class="linenos">16 </span>  <span class="p">}</span>
+<span class="linenos">17 </span><span class="p">}</span>
+</pre></figure>
+<p>Strict tool use guarantees the same shape in the other direction. Adding <code>strict: true</code> to a tool definition, alongside its <code>input_schema</code>, makes the model’s <em>tool-call arguments</em> conform exactly:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="p">{</span>
+<span class="linenos"> 2 </span>  <span class="nt">"name"</span><span class="p">:</span> <span class="s2">"book_flight"</span><span class="p">,</span>
+<span class="linenos"> 3 </span>  <span class="nt">"description"</span><span class="p">:</span> <span class="s2">"Book a flight for a verified booking"</span><span class="p">,</span>
+<span class="linenos"> 4 </span>  <span class="nt">"strict"</span><span class="p">:</span> <span class="kc">true</span><span class="p">,</span>
+<span class="linenos"> 5 </span>  <span class="nt">"input_schema"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 6 </span>    <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"object"</span><span class="p">,</span>
+<span class="linenos"> 7 </span>    <span class="nt">"properties"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 8 </span>      <span class="nt">"destination"</span><span class="p">:</span> <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"string"</span> <span class="p">},</span>
+<span class="linenos"> 9 </span>      <span class="nt">"passengers"</span><span class="p">:</span>  <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"integer"</span> <span class="p">}</span>
+<span class="linenos">10 </span>    <span class="p">},</span>
+<span class="linenos">11 </span>    <span class="nt">"required"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"destination"</span><span class="p">,</span> <span class="s2">"passengers"</span><span class="p">],</span>
+<span class="linenos">12 </span>    <span class="nt">"additionalProperties"</span><span class="p">:</span> <span class="kc">false</span>
+<span class="linenos">13 </span>  <span class="p">}</span>
+<span class="linenos">14 </span><span class="p">}</span>
+</pre></figure>
+<p>so the booking function receives <code>"passengers": 2</code>, never <code>"two"</code>.</p>
+<h3>The Legacy Fake-Tool Paradigm</h3>
+<p>You will still meet the older <strong>fake-tool paradigm</strong>, and should recognise it, but it is a legacy workaround superseded by constrained decoding. It defines a tool whose input schema <em>is</em> the desired output, sets <code>tool_choice</code> to require a call and reads the structured data from the arguments of a tool that is never executed. The same invoice fields the <code>output_config.format</code> example returns directly arrive instead as the arguments of a forced call:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="p">{</span>
+<span class="linenos"> 2 </span>  <span class="nt">"tools"</span><span class="p">:</span> <span class="p">[{</span>
+<span class="linenos"> 3 </span>    <span class="nt">"name"</span><span class="p">:</span> <span class="s2">"record_invoice"</span><span class="p">,</span>
+<span class="linenos"> 4 </span>    <span class="nt">"description"</span><span class="p">:</span> <span class="s2">"Record the extracted invoice fields"</span><span class="p">,</span>
+<span class="linenos"> 5 </span>    <span class="nt">"input_schema"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 6 </span>      <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"object"</span><span class="p">,</span>
+<span class="linenos"> 7 </span>      <span class="nt">"properties"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 8 </span>        <span class="nt">"invoice_number"</span><span class="p">:</span> <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"string"</span> <span class="p">},</span>
+<span class="linenos"> 9 </span>        <span class="nt">"total_amount"</span><span class="p">:</span>   <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"number"</span> <span class="p">},</span>
+<span class="linenos">10 </span>        <span class="nt">"due_date"</span><span class="p">:</span>       <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"string"</span><span class="p">,</span> <span class="s2">"null"</span><span class="p">]</span> <span class="p">}</span>
+<span class="linenos">11 </span>      <span class="p">},</span>
+<span class="linenos">12 </span>      <span class="nt">"required"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"invoice_number"</span><span class="p">,</span> <span class="s2">"total_amount"</span><span class="p">,</span> <span class="s2">"due_date"</span><span class="p">]</span>
+<span class="linenos">13 </span>    <span class="p">}</span>
+<span class="linenos">14 </span>  <span class="p">}],</span>
+<span class="linenos">15 </span>  <span class="nt">"tool_choice"</span><span class="p">:</span> <span class="p">{</span> <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"tool"</span><span class="p">,</span> <span class="nt">"name"</span><span class="p">:</span> <span class="s2">"record_invoice"</span> <span class="p">}</span>
+<span class="linenos">16 </span><span class="p">}</span>
+</pre></figure>
+<p>The tells are all here:</p>
+<ul>
+<li><code>record_invoice</code> has no implementation and is never run.</li>
+<li><code>tool_choice</code> forces the call, so the model cannot answer in prose.</li>
+<li>The result is read straight from the <code>tool_use</code> block’s arguments.</li>
+<li>There is no <code>strict: true</code>, so the shape is coaxed rather than guaranteed.</li>
+</ul>
+<p>A tool defined only to carry output, never to do work, is a fake tool. The modern equivalents reach the same shape without the disguise. The feature <code>output_config.format</code> returns the JSON directly, and <code>strict: true</code> makes a <em>real</em> tool’s arguments type-safe.</p>
+<p>Another shape of the same legacy instinct is <strong>prefilling</strong> the assistant turn to coax a format, for example starting the response with <code>{</code> so the model has to continue as JSON. Current models reject a prefilled final assistant turn outright, so it is not a route to guaranteed structure either. The constrained-decoding features are the supported mechanism.</p>
+<p><strong>Table 5-4. Fake tool versus constrained decoding</strong></p>
+<table>
+<thead>
+<tr><th>Approach</th><th>Guarantees schema?</th><th>Works with extended thinking?</th><th>Current best use</th></tr>
+</thead>
+<tbody>
+<tr><td>Fake tool</td><td>No; validate and retry</td><td>No, when <code>tool_choice</code> is <code>any</code> or a named <code>tool</code></td><td>Recognise it as a legacy workaround</td></tr>
+<tr><td><code>output_config.format</code></td><td>Yes, for final response JSON</td><td>Yes</td><td>Best answer for structured final output</td></tr>
+<tr><td>Strict tool use</td><td>Yes, for tool-call inputs</td><td>Yes</td><td>Best answer for schema-valid function arguments</td></tr>
+</tbody>
+</table>
+<p>The fake-tool pattern has two disqualifying weaknesses against the modern features. First, it does <strong>not</strong> guarantee schema compliance, since the model can still emit invalid arguments, so you must validate and retry. Second, and decisively, forcing a call is not always available.</p>
+<p>Under the legacy manual extended thinking (<code>thinking: {type: "enabled"}</code>), <code>tool_choice: any</code> and the named <code>tool</code> form return an error, leaving only <code>auto</code> and <code>none</code>. Adaptive thinking, including on models where thinking is on by default, does support forced tool use. Some current models withdraw the option altogether, rejecting <code>any</code> and the named <code>tool</code> form with a 400 whatever the thinking mode.</p>
+<p>The feature <code>output_config.format</code> works with every thinking mode and every current model. So where structured output must coexist with reasoning, or where you want the strongest guarantee available, the answer is <code>output_config.format</code> or <code>strict: true</code>, never the fake tool.<a class="fnref" id="fnref9-12" href="#fn9-12"><sup>12</sup></a></p>
+<p>The two API features constrain a single response. An agent <em>workflow</em> built on the Agent SDK gets schema-shaped results a different way. It passes a JSON schema as the SDK’s output format (<code>output_format</code> in Python, <code>outputFormat</code> in TypeScript, typically a Zod or Pydantic type), and the SDK validates the final result and re-prompts on a mismatch rather than constraining decoding.</p>
+<p>Two consequences follow. First, the schema applies only to the agent’s <em>final</em> response, not to the intermediate tool calls it makes autonomously across turns, so it is not a substitute for <code>strict: true</code> on those tools. Second, validation is retry-based, so a distinct retry-exhaustion failure (<code>error_max_structured_output_retries</code>) must be handled before reading the output. Confusing this SDK output format with <code>tool_choice</code>, or expecting it to constrain intermediate calls, are the documented mistakes.<a class="fnref" id="fnref9-13" href="#fn9-13"><sup>13</sup></a></p>
+<h3>Schema Shape and Absent Values</h3>
+<p>Note the schema shape the examples share. Every field is listed in <code>required</code>, <code>additionalProperties</code> is set to <code>false</code>, and an optional field is expressed as a nullable type rather than an omitted one. That is the required-plus-nullable pattern.</p>
+<p><strong>Table 5-5. Required-plus-nullable schema choices</strong></p>
+<table>
+<thead>
+<tr><th>Schema choice</th><th>Failure</th><th>Correct use</th></tr>
+</thead>
+<tbody>
+<tr><td>Field is not required</td><td>The model may omit it when unsure</td><td>Avoid for fields the consumer expects</td></tr>
+<tr><td>Field is required but not nullable</td><td>The model may fabricate a value</td><td>Use only when the source must contain a real value</td></tr>
+<tr><td>Field is required and nullable</td><td>Field is always present, and absence can be represented as <code>null</code></td><td>Use for optional extraction fields</td></tr>
+</tbody>
+</table>
+<p>The right way to handle missing fields in extraction is nullable schema fields that permit <code>null</code>, never fabrication and never silent omission.</p>
+<p>The same pattern has a second payoff. Output property order is deterministic but <strong>required-first</strong>, with required fields emitted before optional ones rather than in raw schema order. A consumer that depends on field order should therefore mark every field required and let absence show as <code>null</code>.</p>
+<h3>What a Schema Does Not Guarantee</h3>
+<p>The most important conceptual point is that a schema guarantees <strong>syntax, not semantics</strong>. Constrained decoding enforces structure, types and required fields, guaranteeing well-formed JSON of the right shape, but it does not guarantee the values are true. A schema-valid invoice can have a correctly typed <code>total_amount</code> that is simply wrong.</p>
+<p>This separates two design needs. To <em>guarantee structured output</em>, use <code>output_config.format</code> or strict tool use (the syntax guarantee). To <em>check content accuracy</em>, use <strong>semantic validation</strong>, a separate step checking values against a source of truth: does the total equal the sum of line items, is the date in the past. The two are complementary, not alternatives. The schema makes the shape trustworthy, and semantic validation checks specified relationships against the available evidence.</p>
+<p><strong>Table 5-6. Syntax guarantee versus semantic validation</strong></p>
+<table>
+<thead>
+<tr><th>Question asks for…</th><th>Mechanism</th><th>What it cannot do</th></tr>
+</thead>
+<tbody>
+<tr><td>Valid JSON of the right shape</td><td><code>output_config.format</code></td><td>Prove that values are true</td></tr>
+<tr><td>Type-safe tool-call arguments</td><td><code>strict: true</code></td><td>Prove that the chosen action is correct</td></tr>
+<tr><td>Accurate content</td><td>Semantic validation against a source of truth</td><td>Guarantee parseable syntax unless paired with schema enforcement</td></tr>
+</tbody>
+</table>
+<p>The guarantee has edges worth knowing. Constrained decoding supports the common JSON Schema vocabulary, including the basic types, <code>enum</code>, <code>required</code>, internal <code>$ref</code>, string <code>format</code> and most regex patterns, but several features are unsupported. Choosing one silently forfeits the generation-time guarantee.</p>
+<p>The two tables that follow (Table 5-7 and Table 5-8) are reference to return to when a schema or a response misbehaves. Skim them on a first read, because the load-bearing idea is just this: an unsupported feature silently drops the guarantee, so enforce those constraints elsewhere.</p>
+<p><strong>Table 5-7. Schema limits and complexity ceilings</strong></p>
+<table>
+<thead>
+<tr><th>Limit type</th><th>Unsupported or capped item</th><th>Correct response</th></tr>
+</thead>
+<tbody>
+<tr><td>Recursive schemas</td><td>Self-referencing schemas</td><td>Redesign or validate outside the constrained schema</td></tr>
+<tr><td>Numerical constraints</td><td><code>minimum</code>, <code>maximum</code>, <code>multipleOf</code></td><td>Enforce in semantic validation or application code</td></tr>
+<tr><td>String-length constraints</td><td><code>minLength</code>, <code>maxLength</code></td><td>Enforce after generation</td></tr>
+<tr><td>External references</td><td>External <code>$ref</code> by URL</td><td>Use internal <code>$ref</code> or inline the schema</td></tr>
+<tr><td>Additional properties</td><td><code>additionalProperties</code> other than <code>false</code></td><td>Set it to <code>false</code> on objects</td></tr>
+<tr><td>Strict tools</td><td>At most 20 strict tools per request</td><td>Mark only critical tools as strict or split requests</td></tr>
+<tr><td>Optional parameters</td><td>At most 24 optional parameters across strict schemas</td><td>Prefer required-plus-nullable where absence matters</td></tr>
+<tr><td>Union-typed parameters</td><td>At most 16 parameters using <code>anyOf</code> or type arrays</td><td>Reduce unions or split the schema</td></tr>
+</tbody>
+</table>
+<p>A schema needing <code>minimum</code>/<code>maximum</code> or <code>minLength</code> cannot enforce them during generation. Those bounds belong in semantic validation, not the schema.<a class="fnref" id="fnref9-14" href="#fn9-14"><sup>14</sup></a></p>
+<p>Constrained decoding removes the schema-compliance retry loop, since output matches by construction, but a caller still checks the response boundary conditions.</p>
+<p><strong>Table 5-8. Structured-output failure handling</strong></p>
+<table>
+<thead>
+<tr><th>Failure</th><th>Occurs under</th><th>Correct handling</th></tr>
+</thead>
+<tbody>
+<tr><td>Refusal</td><td>Structured outputs with <code>stop_reason: "refusal"</code></td><td>Treat as a refusal; do not assume schema-shaped output</td></tr>
+<tr><td>Truncation</td><td>Structured outputs with <code>stop_reason: "max_tokens"</code></td><td>Retry with enough <code>max_tokens</code> for the complete output</td></tr>
+<tr><td>Malformed fake-tool output</td><td>Legacy fake-tool path</td><td>Use a bounded, format-only retry with the validation error</td></tr>
+<tr><td>Valid but wrong content</td><td>Any schema-valid path</td><td>Improve criteria, examples or semantic validation; do not retry for content</td></tr>
+</tbody>
+</table>
+<p>On the legacy fake-tool path, where compliance is not guaranteed, a retry loop can recover malformed output. It must be <strong>bounded and format-only</strong>: send the malformed output back with the validation error, cap at two retries, since more signals that the schema is the problem, and never use the loop to improve content.</p>
+<h2>Extraction Patterns</h2>
+<p>Structured extraction turns invoices, forms and documents into schema-valid records. It is one of the guide’s six published scenarios, and it is where these mechanics meet messy reality.</p>
+<p>The first discipline is honesty about what is not there. A field not clearly present should be <code>null</code>, not a plausible guess, reinforced by both the nullable schema and the prompt.</p>
+<p>The second discipline is <strong>semantic validation</strong>. Schema validity is not truth, so an invoice pipeline checks relationships the schema cannot: total equals line items, date in the past, vendor in a known record. A failed check usually means <em>flag for human review</em>, not retry, because the structure is correct and the content may be legitimately ambiguous.</p>
+<p>When an extraction must carry verifiable provenance, meaning a pointer back to the exact source span rather than a value the model asserts, the mechanism is the API’s <strong>citations</strong> feature. It attaches source locations (character, page or content-block) to the output and does not bill for the cited text. Citations and <code>output_config.format</code> cannot be combined in one request, which returns a 400. Source-attributed extraction is therefore a two-pass design: extract with citations first, then structure the cited result in a second call. Reaching for both in a single request is a plausible-but-wrong answer worth recognising.<a class="fnref" id="fnref9-15" href="#fn9-15"><sup>15</sup></a></p>
+<p>Failure handling splits cleanly:</p>
+<ul>
+<li>Malformed JSON triggers the bounded format retry.</li>
+<li>A missing source field becomes <code>null</code>.</li>
+<li>A schema-valid but semantically inconsistent field goes to source checking or human review.</li>
+</ul>
+<h3>Source Conflicts and Validation Feedback</h3>
+<p>Keep a source-stated value separate from any calculated value. Consider an original repair invoice. Page 1 lists two line totals of 120 and 80 credits but prints a grand total of 215 credits. Store <code>stated_total = 215</code>, <code>calculated_line_sum = 200</code> and <code>difference = 15</code>, together with the document identifier, page and field locations. Do not silently replace 215 with 200: an omitted fee, a transcription error and an incorrect invoice are different explanations.</p>
+<p>Return a finding category such as <code>source_conflict</code> and actionable feedback: “Page 1 total is 215; the two identified line totals sum to 200. Check for a fee or missing row before approval.” The next step inspects the source or requests clarification. By contrast, malformed JSON requires format repair, while a value inferred without evidence should be removed or marked unresolved. Preserve the source version and extraction attempt so a reviewer can reconstruct the decision. A schema-valid record can faithfully describe an unresolved conflict without pretending it is ready for payment.</p>
+<p>The most important reliability insight in extraction is that a single aggregate accuracy figure can conceal a systematically failing category. Suppose ninety per cent of documents are clean PDFs at ninety-nine per cent accuracy, and ten per cent are handwritten forms at sixty per cent. The blended figure is around ninety-five per cent, which looks healthy while the handwritten category fails invisibly.</p>
+<p>The fix is <strong>stratified sampling</strong>: categorise documents by type, sample from each category independently, measure accuracy <em>per category</em> and route failing categories to humans. Where high overall accuracy sits alongside a suspicion that some inputs are mishandled, the remedy is per-category measurement, not a higher overall threshold.</p>
+<p>Human review should also be targeted at the <strong>field level</strong>, not the document level. An invoice number that passes the validated acceptance rule can be accepted while a handwritten address that fails it is flagged, so only the uncertain field goes to a reviewer, not the whole document.</p>
+<p><strong>Table 5-9. Extraction measurement and routing</strong></p>
+<table>
+<thead>
+<tr><th>Measurement problem</th><th>Wrong fix</th><th>Correct fix</th></tr>
+</thead>
+<tbody>
+<tr><td>High aggregate accuracy hides a weak document category</td><td>Raise the overall threshold</td><td>Stratified sampling and per-category accuracy</td></tr>
+<tr><td>One field is uncertain but the rest are sound</td><td>Send the whole document to review</td><td>Route only the uncertain field</td></tr>
+<tr><td>A routing signal is uncalibrated</td><td>Trust the model’s own confidence</td><td>Use a meaningful external or calibrated signal</td></tr>
+<tr><td>Output is schema-valid but value may be wrong</td><td>Retry the same structured output</td><td>Semantic validation or human review</td></tr>
+</tbody>
+</table>
+<div class="note warning">
+<p>Field-level routing needs a validated signal. A model-produced score can be used after calibration against labelled cases for the relevant field and document type; the score alone does not establish correctness (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>). Source conflicts and mandatory review conditions still override automatic acceptance. The mechanism, directing human attention by genuine uncertainty, is sound; the signal driving it must be trustworthy. Extraction outputs should also serve the downstream consumer: minimal, consistently typed fields, with end-to-end accuracy, not schema validity alone, as the measure that matters.</p>
+</div>
+<p>These extraction failures are concrete examples of the chapter’s general rule: diagnose the failure first, then choose the mechanism that actually addresses it.</p>
+<h2>Batch Correlation and Recovery</h2>
+<p>The Message Batches API is suitable when independent requests can wait. Results can be out of submission order. Retain a submission manifest linking each unique <code>custom_id</code> to the source version, request version and attempt, then match by that identifier rather than line position. An ended batch contains per-item outcomes such as <code>succeeded</code>, <code>errored</code>, <code>canceled</code> and <code>expired</code>. Successful transport processing still needs content and stop-reason validation.<a class="fnref" id="fnref9-16" href="#fn9-16"><sup>16</sup></a></p>
+<p>Apply the recovery distinctions in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> to each item. Preserve accepted results. Correct invalid requests before resubmission, assess transient errors for retry and return source conflicts to evidence checking. A new batch is a new attempt, not a reason to replay every successful item. Persist the link between the logical item and its attempts, and prevent duplicate downstream writes.</p>
+<p>Consider an original four-item batch submitted Monday at 09:00 UTC with a Tuesday noon delivery deadline. At Tuesday 09:00 it has ended:</p>
+<ul>
+<li>item A succeeded and passed validation;</li>
+<li>B errored because its request was invalid;</li>
+<li>C expired;</li>
+<li>D succeeded but contains the conflicting invoice above.</li>
+</ul>
+<p>Accept A; correct B; consider C for another attempt; hold D for source review. The API’s 24-hour expiry window is not a success guarantee.[^ch05-batch-recovery]</p>
+<p>Assume correction takes 15 minutes. A new batch at Tuesday 09:15 has an expiry boundary of Wednesday 09:15, beyond the delivery deadline. For this example only, an independently provisioned synchronous fallback has a validated two-hour completion budget for B and C together, followed by 15 minutes of validation. That path finishes by Tuesday 11:30 if those assumptions hold. D still needs an authorised source decision: without a review turnaround commitment, full delivery cannot be assured. Agree a partial delivery or revised deadline rather than hiding the unresolved record. The synchronous budget is an application assumption, not an Anthropic latency promise.</p>
+<h2>Match the Fix to the Failure</h2>
+<p>First establish whether the requirement itself is clear, using the interview and acceptance method in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>. If stakeholders disagree about which fields a contractor may receive, neither a stronger prompt nor a stricter schema resolves the policy conflict. Agree the audience and output contract, then repair the appropriate layer. Test interacting changes together: adding a field and widening its audience can create a disclosure even when each edit passes its own format test.</p>
+<p>The meta-skill of the domain is diagnosing the failure precisely and applying the fix that matches it.</p>
+<p><strong>Table 5-10. Matching the fix to the failure</strong></p>
+<table>
+<thead>
+<tr><th>Failure mode</th><th>Correct fix</th></tr>
+</thead>
+<tbody>
+<tr><td>Vague rule</td><td>Explicit criteria</td></tr>
+<tr><td>Inconsistent output format</td><td>Few-shot examples</td></tr>
+<tr><td>Invalid JSON</td><td>Constrained decoding (<code>output_config.format</code> / strict tool use)</td></tr>
+<tr><td>Valid-but-wrong content</td><td>Semantic validation</td></tr>
+<tr><td>Tool misrouting</td><td>Better tool descriptions (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a>)</td></tr>
+<tr><td>Unwanted tool use</td><td>Scoped tool access (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>)</td></tr>
+<tr><td>False positives</td><td>Refine criteria, add skip lists</td></tr>
+<tr><td>Needs a guarantee</td><td>Deterministic enforcement: a hook or code (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>)</td></tr>
+</tbody>
+</table>
+<p>Precision in diagnosis is what separates a fix from a guess. “Make the prompt better” is never the right answer when the question names a specific failure mode with a specific remedy. And the deepest version of the lesson runs through the whole book: you are building a reliable system around a fallible model. When the question demands a guarantee, the answer is a deterministic mechanism such as a hook, a schema or application code, never a prompt improvement. Prompts suggest; systems enforce.</p>
+<p>You cannot match a fix to a failure you have not measured. The draft-test-grade-iterate loop is the empirical core of prompt engineering:</p>
+<ol>
+<li>Hold a small, fixed set of labelled cases.</li>
+<li>Include the boundary cases the prompt keeps getting wrong.</li>
+<li>Re-run the same cases after every change.</li>
+<li>Grade each output with the cheapest method that fits the criterion.</li>
+</ol>
+<p><strong>Table 5-11. Evaluation grading methods</strong></p>
+<table>
+<thead>
+<tr><th>Criterion</th><th>Preferred grader</th><th>Avoid</th></tr>
+</thead>
+<tbody>
+<tr><td>Exact known answer</td><td>Code-based exact match</td><td>LLM judging a deterministic equality check</td></tr>
+<tr><td>Required phrase or pattern</td><td>String or regex match</td><td>Human review for every run</td></tr>
+<tr><td>Schema-valid JSON</td><td>Schema validation</td><td>LLM judge for syntax validity</td></tr>
+<tr><td>Tone, completeness or semantic correctness</td><td>Model-based grading with a clear rubric</td><td>Vague model judgement with no rubric</td></tr>
+<tr><td>High-stakes ambiguous judgement</td><td>Human grading or audited model grading</td><td>Scaling an untested LLM judge</td></tr>
+</tbody>
+</table>
+<p>Reserve model-based grading for what code cannot check, and prefer a different model as judge than the one under test. Verifying schema-valid JSON is a schema check, never an LLM judge.<a class="fnref" id="fnref9-17" href="#fn9-17"><sup>17</sup></a></p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Explicit criteria make findings reviewable.</strong> Define what belongs in the report and what should be skipped, with concrete category boundaries. A vague instruction such as being thorough cannot resolve competing interpretations of severity, relevance or the intended audience.</li>
+<li><strong>False positives can destroy confidence in useful findings.</strong> Refine noisy categories and exclusions before adding a confidence threshold. Measure precision and recall on labelled cases; a model’s self-reported certainty is not enough to decide which findings people should trust.</li>
+<li><strong>Examples should teach the difficult distinction.</strong> Use representative and boundary cases with the intended output and a concise explanation of the decision. Improve tool descriptions and explicit criteria before adding examples to compensate for an interface that remains ambiguous.</li>
+<li><strong>Reasoning effort and API choice follow the workload.</strong> Reserve additional thinking for tasks that benefit in evaluation. Use synchronous processing when a caller needs follow-up turns; independent work that can wait may suit batches, whose expiry window is not a delivery guarantee.</li>
+<li><strong>Structured output constrains form within supported limits.</strong> <code>output_config.format</code> controls response JSON and <code>strict: true</code> constrains tool inputs. Check refusals and truncation before consumption, then validate returned values; neither mechanism proves semantic accuracy or grants permission to act.</li>
+<li><strong>Required and nullable solve different extraction problems.</strong> Required fields prevent omission; nullable fields represent missing evidence as <code>null</code>. Check totals, dates and record relationships against authoritative sources. Unsupported constraints need external validation and a schema-valid but inconsistent value needs review rather than blind retry.</li>
+<li><strong>Verifiable extraction needs source locations.</strong> Preserve document, page or field references for inspection. The API citations feature cannot be combined with <code>output_config.format</code> in one request; extract cited material first, then structure it while retaining its source mapping.</li>
+<li><strong>Source conflicts must remain visible.</strong> Keep the stated value and calculated value separately, with provenance and an actionable discrepancy description. Route the conflict to source checking rather than silently repairing it or repeatedly requesting the same schema-valid answer.</li>
+<li><strong>Aggregate accuracy can hide a failing category.</strong> Sample and measure by document type, field and risk. Route uncertain fields using calibrated signals, retain mandatory review conditions and continue sampling accepted results so apparently reliable categories do not escape scrutiny.</li>
+<li><strong>Batch correlation belongs in a persistent manifest.</strong> Match results by <code>custom_id</code>, never output order and retain source, request and attempt versions. A successful processing status still needs stop-reason and content validation before the result becomes an accepted downstream record.</li>
+<li><strong>Batch recovery is selective and deadline-aware.</strong> Preserve accepted items, correct invalid requests and assess safe retries individually. Prevent duplicate writes across attempts; when the remaining window cannot support a new batch, use a validated fallback or renegotiate delivery explicitly.</li>
+<li><strong>Each change needs evidence against the diagnosed failure.</strong> Re-run labelled cases after revisions, grade exact criteria with code and calibrate judgement-based graders against human decisions. Format repair, semantic review and deterministic enforcement are different remedies, so choose the one the failure requires.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> develops the context preservation, recovery and calibrated review that keep these pipelines reliable as work accumulates.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Rewrite “review this code carefully for issues” as explicit criteria, and explain what a report list and a skip list each contribute.</strong></li>
+<li><strong>Define trust collapse and give the correct remedy for a noisy review category.</strong> Why is raising an unvalidated confidence threshold insufficient, and what evidence would make threshold-based routing defensible?</li>
+<li><strong>What three parts should a few-shot example contain, and which transfers judgement?</strong> How many examples, and what kind of case should they target?</li>
+<li><strong>State the priority order for improving output quality and explain why few-shot examples are not the first step.</strong></li>
+<li><strong>Name the two first-class mechanisms for guaranteed structured output and explain how constrained decoding makes the guarantee.</strong> Why is the fake-tool paradigm a legacy approach, and what rules it out under extended thinking?</li>
+<li><strong>One colleague marks optional fields not-required and gets incomplete output; another marks all fields required and gets fabricated values.</strong> What is the correct pattern, and what does each part prevent?</li>
+<li><strong>Distinguish guaranteeing structured output from guaranteeing accurate content.</strong> Which mechanism addresses each?</li>
+<li><strong>A pipeline reports 95 per cent overall accuracy, but handwritten forms are mishandled.</strong> Explain how the aggregate hides this and what technique surfaces it.</li>
+<li><strong>A schema uses <code>minimum</code>, <code>maximum</code> and <code>minLength</code> to constrain extracted values.</strong> Why does this not give a generation-time guarantee, and where should those constraints be enforced?</li>
+<li><strong>An evaluation checks whether output is schema-valid JSON and whether a customer-service answer has the right tone.</strong> Which grading method fits each criterion, and why should schema validity not be judged by another model?</li>
+<li><strong>An invoice prints 215 credits as its total but its two visible line totals are 120 and 80.</strong> What should extraction preserve, what finding should validation return and why is replacing the printed total with 200 unsafe?</li>
+<li><strong>The four-item batch described in this chapter ends Tuesday at 09:00 against a noon deadline.</strong> Which items should be accepted, repaired, retried or held, and why does another batch fail to assure the deadline? Recompute the fallback finish time and identify the unresolved dependency.</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn9-1">Anthropic’s prompting best-practices guide advises clear, explicit, specific instructions over vague prompts, since the model fills ambiguity differently each time. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices <a class="back" href="#fnref9-1">↩︎</a></li>
+<li id="fn9-2">Anthropic’s prompting best-practices guide recommends delimiting the parts of a complex prompt so that instructions, context, input and examples do not bleed into one another. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices <a class="back" href="#fnref9-2">↩︎</a></li>
+<li id="fn9-3">Anthropic’s prompting best-practices guide recommends including three to five examples for best results and making them relevant and diverse, and notes that <code>&lt;thinking&gt;</code> tags inside few-shot examples teach the model a reasoning pattern. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview <a class="back" href="#fnref9-3">↩︎</a></li>
+<li id="fn9-4">Anthropic’s tool-definition guidance states that detailed tool descriptions are by far the most important factor in tool performance, supporting descriptions as the first lever to improve output quality. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref9-4">↩︎</a></li>
+<li id="fn9-5">Anthropic’s prompting best-practices guide describes thinking as a private reasoning space best reserved for multi-step problems, advising the model to respond directly when thinking would not improve answer quality. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview <a class="back" href="#fnref9-5">↩︎</a></li>
+<li id="fn9-6">Anthropic’s adaptive-thinking and effort documentation describes adaptive thinking, where the model decides when and how much to reason, enabled explicitly on the request, and the <code>effort</code> parameter (carried in <code>output_config</code>, with values <code>low</code>, <code>medium</code>, <code>high</code> and higher <code>xhigh</code>/<code>max</code> tiers) that tunes reasoning depth and token spend, with <code>high</code> the default; it also documents that a manual thinking token budget is rejected on the newest models and that there is no <code>max_thinking_tokens</code> API parameter. https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking <a class="back" href="#fnref9-6">↩︎</a></li>
+<li id="fn9-7">Anthropic’s models overview and tool-definition guidance recommend the most capable Opus-tier model for complex reasoning and ambiguous tasks and faster Haiku models for straightforward ones. https://platform.claude.com/docs/en/about-claude/models/overview <a class="back" href="#fnref9-7">↩︎</a></li>
+<li id="fn9-8">Anthropic’s Message Batches API documentation describes asynchronous processing of independent requests at 50 per cent of standard prices within a 24-hour window, suited to non-blocking, single-turn workloads. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref9-8">↩︎</a></li>
+<li id="fn9-9">Anthropic’s structured-outputs documentation describes constraining responses to a JSON schema through grammar-constrained sampling enforced during token generation, guaranteeing schema-valid structure and types but not the truth of the values. https://platform.claude.com/docs/en/build-with-claude/structured-outputs <a class="back" href="#fnref9-9">↩︎</a></li>
+<li id="fn9-10">Anthropic’s strict-tool-use documentation describes <code>strict: true</code>, which uses constrained decoding to guarantee that a tool’s name and inputs conform to its <code>input_schema</code> at the API level. https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use <a class="back" href="#fnref9-10">↩︎</a></li>
+<li id="fn9-11">Anthropic’s structured-outputs documentation describes JSON outputs via <code>output_config.format</code>, which returns schema-valid JSON directly in the response and is compatible with all thinking modes, and notes that it can be combined with strict tool use for end-to-end schema enforcement. https://platform.claude.com/docs/en/build-with-claude/structured-outputs <a class="back" href="#fnref9-11">↩︎</a></li>
+<li id="fn9-12">Anthropic’s tool-definition documentation describes forcing tool use via <code>tool_choice</code>, where <code>any</code> requires one of the provided tools without naming it and <code>tool</code> forces a specific named tool, and tabulates where forced tool use is unsupported: manual extended thinking rejects <code>any</code> and <code>tool</code> while adaptive thinking permits them, and some models return a 400 for both regardless. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref9-12">↩︎</a></li>
+<li id="fn9-13">Anthropic’s Agent SDK structured-outputs documentation describes passing a JSON schema as the SDK’s output format (<code>output_format</code> in Python, <code>outputFormat</code> in TypeScript), where the SDK validates the final result and re-prompts on mismatch rather than constraining decoding; the schema applies only to the final response, not to intermediate tool calls, and a retry-exhaustion failure (<code>error_max_structured_output_retries</code>) can occur. https://code.claude.com/docs/en/agent-sdk/structured-outputs <a class="back" href="#fnref9-13">↩︎</a></li>
+<li id="fn9-14">Anthropic’s structured-outputs documentation enumerates the supported JSON Schema features and the unsupported ones (recursive schemas, numerical and string-length constraints, external <code>$ref</code>, <code>additionalProperties</code> other than <code>false</code>) and the complexity limits (20 strict tools per request, 24 optional parameters, 16 union-typed parameters). https://platform.claude.com/docs/en/build-with-claude/structured-outputs <a class="back" href="#fnref9-14">↩︎</a></li>
+<li id="fn9-15">Anthropic’s citations documentation describes grounding responses in supplied documents with verifiable source locations (character, page or content-block), where cited text does not incur output-token cost; citations cannot be combined with <code>output_config.format</code> in a single request, so source-attributed structured extraction is a two-pass design. https://platform.claude.com/docs/en/build-with-claude/citations <a class="back" href="#fnref9-15">↩︎</a></li>
+<li id="fn9-16">Anthropic documents out-of-order results correlated by custom_id, per-item outcomes and the 24-hour batch expiry window. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref9-16">↩︎</a></li>
+<li id="fn9-17">Anthropic’s guidance on building evaluations describes the iterative test-and-refine loop against a held-out set of cases and ranks the grading methods, code-based grading (exact match, string match) as the fastest and most scalable, human grading as the most flexible but slowest and LLM-based grading with a rubric for judgements that resist a coded rule. https://platform.claude.com/docs/en/test-and-evaluate/develop-tests <a class="back" href="#fnref9-17">↩︎</a></li>
+</ol></section>
+
+</body></html>

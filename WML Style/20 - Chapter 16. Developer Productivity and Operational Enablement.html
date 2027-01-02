@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 16. Developer Productivity &amp;amp; Operational Enablement</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 16. Developer Productivity &amp; Operational Enablement</h1>
+<figure><img src="images/ch16-chapter-illustration.png" alt=""/></figure>
+<p>Developer productivity is the smallest CCAR-P domain by weighting, but it is where many Claude systems become repeatable. A team that relies on individual prompting habits may get impressive one-off results. A team that configures shared environments, permissions, Skills, hooks, reviews, CI workflows and debugging traces can turn those results into operating practice.</p>
+<p>This chapter assumes you already know Claude Code from the Foundations material. The Professional question is not how to ask Claude Code to edit a file. It is how to make AI-assisted development reliable for a team: consistent enough to share, constrained enough to govern, observable enough to debug and useful enough to improve real workflows.</p>
+<p>One distinction organises the whole domain. Everything a team configures is either <strong>grounding</strong>, which tells Claude what is true about this repository, or a <strong>guardrail</strong>, which determines what Claude can do. Both are necessary, they are configured through the same settings scopes, and they are not interchangeable. Almost every team-level failure in this domain is a convention placed in the family that cannot hold it.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Separate grounding from guardrails and place each team convention in the family that can actually hold it</li>
+<li>Ground a team’s sessions through project instructions, path-scoped rules and Skills, without letting that grounding grow into stale policy</li>
+<li>Configure guardrails through settings scopes, permission rules, permission modes, MCP admission policy and hooks, and make organisation policy unreachable from the repository under review</li>
+<li>Roll a team environment out in stages, with onboarding that matches the scope each control lives at</li>
+<li>Improve developer workflows across exploration, implementation, testing, review, documentation and CI/CD without weakening engineering controls</li>
+<li>Design an automated review that carries information rather than confirming its own reasoning</li>
+<li>Choose between the GitHub Action, the non-interactive CLI and the Agent SDK, and bound an unattended run</li>
+<li>Debug Claude Code and Claude systems by locating the failing layer before changing it</li>
+<li>Keep the environment operable through enablement assets, pruned tooling and metrics that measure outcomes rather than activity</li>
+</ul>
+<h2>Two Halves of a Team Environment</h2>
+<p>Individual developer setups are not an enterprise architecture. A team environment is assembled from two families of mechanism. Knowing which family a given control belongs to is what makes the rest of this chapter’s decisions straightforward.</p>
+<p><strong>Grounding tells Claude what is true about this repository.</strong> Project instructions, path-scoped rules, Skills and the onboarding documents a team writes all work by informing the agent: how the codebase is organised, which commands verify a change, which procedures the team follows and where the boundaries lie. Grounding is probabilistic. A well-grounded session makes the right action far more likely, and an agent that has been told the repository’s conventions will usually follow them. “Usually” is the operative word. No instruction, however emphatic, removes the possibility of the agent doing something else. (The term is narrower in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a>, where a claim is grounded in a cited source; here it means orienting the agent in a codebase.)</p>
+<p><strong>Guardrails determine what Claude can do.</strong> Permission rules and modes, MCP admission policy, hooks, CI constraints and protected branches do not persuade the agent of anything. They hold whatever the model decides, and a denied tool call fails identically whether the agent understood the policy or never saw it.</p>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> established this split for production systems, where enforcement code lives outside the model rather than inside its instructions. A team development environment is the same architecture pointed at the development loop, and it fails the same way when the two are confused.</p>
+<p>Both families are configured along the same axis: the scope that owns the setting. Claude Code provides configuration scopes for managed, user, project and local settings, and the architect’s job is to decide which behaviour belongs at which scope.<a class="fnref" id="fnref21-1" href="#fn21-1"><sup>1</sup></a></p>
+<p><strong>Table 16-1. Claude Code configuration scopes</strong></p>
+<table>
+<thead>
+<tr><th>Scope</th><th>Good use</th></tr>
+</thead>
+<tbody>
+<tr><td>Managed</td><td>Organisation-wide security, compliance, plugin and MCP restrictions that users must not override.</td></tr>
+<tr><td>Project</td><td>Repository-specific instructions, shared permissions, hooks, Skills and MCP configuration.</td></tr>
+<tr><td>User</td><td>Personal preferences and credentials that should not be committed.</td></tr>
+<tr><td>Local</td><td>Machine-specific or experimental settings that should stay private.</td></tr>
+</tbody>
+</table>
+<p>Put mandatory controls in managed or project configuration, not in tribal knowledge. Put repository conventions in <code>CLAUDE.md</code> or project Skills, not in every prompt. Keep secrets out of shared files. Keep local experiments out of committed configuration. Verify active settings when diagnosing surprising behaviour.</p>
+<p>Family and scope together give the placement rule for any team convention. Ask first what the convention is for — informing the agent, or constraining it — and then how far it must reach and who is allowed to change it.</p>
+<p><strong>Table 16-2. Choosing a team-configuration mechanism</strong></p>
+<table>
+<thead>
+<tr><th>Need</th><th>Better mechanism</th></tr>
+</thead>
+<tbody>
+<tr><td>Global non-negotiable security policy</td><td>Managed settings or enterprise policy.</td></tr>
+<tr><td>Repository workflow convention</td><td>Project <code>CLAUDE.md</code> or project settings.</td></tr>
+<tr><td>Repeatable multi-step procedure</td><td>Skill with scripts and examples.</td></tr>
+<tr><td>Personal editor preference</td><td>User settings.</td></tr>
+<tr><td>Temporary experiment</td><td>Local settings or a branch-specific note.</td></tr>
+</tbody>
+</table>
+<p>The Professional trap is a mismatch in either direction. Writing a hard requirement into an instruction file states a preference where the situation needs enforcement: the rule is only as strong as the agent’s attention on the turn it matters. Reaching for managed policy to fix a matter of house style is the opposite error, freezing a convention at a scope no repository can adapt. The two sections that follow take each family in turn.</p>
+<h2>Grounding: Project Instructions and Skills</h2>
+<p>Grounding is the half that makes Claude Code useful in context rather than merely safe. Shared project instructions should tell the agent how the repository is organised, which commands verify changes, which files are generated, which directories are off limits and what style conventions matter. A team bootstraps the initial file with <code>/init</code>, which reads the codebase and drafts a starting <code>CLAUDE.md</code> (and folds in an existing <code>AGENTS.md</code> rather than ignoring it). It shares common instructions across repositories through <code>@</code>-imports instead of copying them.<a class="fnref" id="fnref21-2" href="#fn21-2"><sup>2</sup></a></p>
+<p>They should not become a novel. Long instructions that nobody reviews become stale policy, and because grounding competes for context on every turn, a bloated instruction file weakens the very behaviour it was written to encourage. The mechanism that keeps them lean is conditional loading. Path-scoped files under <code>.claude/rules/</code>, carrying a <code>paths</code> glob in their frontmatter, load only when Claude touches matching files, and <code>claudeMdExcludes</code> skips other teams’ instruction files in a monorepo. That keeps the context relevant to the work in hand rather than carrying every rule on every turn.</p>
+<p>Skills package repeatable procedures. A team might create a migration Skill, a security-review Skill, a release-note Skill, a data-model-change Skill or a book-chapter-review Skill. Skills are useful because they can include instructions, scripts, examples and supporting assets while loading only when relevant.<a class="fnref" id="fnref21-3" href="#fn21-3"><sup>3</sup></a></p>
+<p>Two governance points matter for a team. First, Skills resolve across four scopes — bundled, enterprise-managed, user and project — and an enterprise-managed Skill wins a name clash. An organisation-standard procedure cannot be silently shadowed by a personal or project one. In a monorepo, nested <code>.claude/skills/</code> directories load per package with directory-qualified names.</p>
+<p>The second point marks the boundary of this half. A Skill for a dangerous or irreversible workflow, such as a deploy or a migration, should set <code>disable-model-invocation</code> so it runs only when a developer names it explicitly, never because the model chose to reach for it. Note what that setting is doing: it is not better wording, it is a constraint on when the procedure can be invoked at all. At the point where the cost of the agent choosing wrongly becomes unacceptable, grounding stops being the right instrument and a guardrail takes over.</p>
+<p>Instruction loading and Skill selection do not prove that the model follows the procedure. Carry the distinction from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a> into team governance: enforce mandatory restrictions on the underlying action even when a workflow describes them clearly.</p>
+<h3>Distribution and Recovery by Product Surface</h3>
+<p>Apply the admission record from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> before distribution. Maintain a release register linking the bundle hash to its product-specific identity, audience, owner and last verified working version. The following are distinct delivery arrangements; a shared Skill name does not establish identical content or administration.</p>
+<p>Four arrangements recur, and they differ on every one of the facts a recovery depends on.</p>
+<p><strong>Table 16-3. Distribution and recovery by product surface</strong></p>
+<table>
+<thead>
+<tr><th>Surface</th><th>Who administers it</th><th>What identifies the version</th><th>What recovery means</th></tr>
+</thead>
+<tbody>
+<tr><td>Repository Skills in Claude Code</td><td>The project maintainer, reviewing <code>.claude/skills/</code> changes through the repository</td><td>The checked-out commit; users receive changes when their checkout changes</td><td>Restore the accepted files, check the active configuration and start a clean verification session</td></tr>
+<tr><td>Organisation-provisioned Skills in Claude</td><td>Team and Enterprise owners, who upload an approved bundle and can remove it centrally; users can disable a provisioned Skill</td><td>The uploaded artefact and its hash, recorded in the release register</td><td>Remove or replace centrally, then verify the replacement in a fresh session</td></tr>
+<tr><td>Group-targeted plugins in Claude</td><td>Enterprise administrators, through installation preferences assigned to groups</td><td>The artefact and the sync: a manual marketplace replaces a plugin when a ZIP of the same name is uploaded, a GitHub-connected one changes through synchronisation</td><td>Check effective membership, then verify withdrawal or restoration on the affected surface</td></tr>
+<tr><td>Programmatic API Skills</td><td>The application owner, through the request configuration</td><td>The workspace Skill ID with a pinned version, rather than an unreviewed latest version</td><td>An application deployment: restore the accepted reference, test the resulting output and stop new calls to the withdrawn version</td></tr>
+</tbody>
+</table>
+<p>Each surface then carries a caveat, and the caveats are where a recovery usually fails:</p>
+<ul>
+<li>A repository revert does not remove independent copies on developers’ machines.[^ch16-skills]</li>
+<li>Removal from an organisation’s list is not evidence that previously produced outputs have been repaired.<a class="fnref" id="fnref21-4" href="#fn21-4"><sup>4</sup></a></li>
+<li>Overlapping group membership resolves to the most permissive plugin preference, so group placement alone is not a data-access boundary.<a class="fnref" id="fnref21-5" href="#fn21-5"><sup>5</sup></a></li>
+<li>Deleting a bundle cannot be assumed to cancel work already running.<a class="fnref" id="fnref21-6" href="#fn21-6"><sup>6</sup></a></li>
+</ul>
+<p>These recovery steps are operating procedures to test, not a promise of a universal rollback button. Retain accepted artefacts, check what a fresh session actually loads and account for in-flight work separately. A release is complete when the intended audience has the tested version and the owner can recover, not merely when an upload succeeds.</p>
+<h2>Worked Example: A Failed Skill Rollout</h2>
+<p>Suppose the remediated <code>case-summary</code> bundle passes admission as revision A. Revision B later changes a field mapping and produces drafts with the wrong case owner. The release register shows one repository team still on A, an organisation deployment on B and an API application pinned to A. The incident lead pauses the affected drafting path; the distribution owner withdraws B and restores the accepted artefact through that surface’s mechanism. The application owner checks that the API reference and observed outputs still match A before treating that path as unaffected.</p>
+<p>Identify drafts produced by B, quarantine those awaiting delivery and correct already-delivered work through the incident process. A clean new session must reproduce the accepted case-owner mapping before service resumes. Record the mapping regression as a test for the next admission review and update the support runbook. Adoption counts alone would have missed the failure; version identity, output checks and a named escalation path make recovery possible.</p>
+<h2>Guardrails: Permissions, Policy and Hooks</h2>
+<h3>Permission Rules and Modes</h3>
+<p>Permissions are the centre of team safety and the first guardrail to get right. A useful team setup separates read-only exploration, ordinary edit-and-test work and high-risk operations:</p>
+<ul>
+<li>Deny rules should protect secrets, production files, sensitive directories and unsafe shell patterns.</li>
+<li>Ask rules are appropriate where a human should approve case by case.</li>
+<li>Allow rules should be narrow and tied to expected workflows.<a class="fnref" id="fnref21-7" href="#fn21-7"><sup>7</sup></a></li>
+</ul>
+<p>Two mechanics decide whether those rules actually hold. Permission rules merge across every scope rather than override: the effective set is the union of the managed, project, user and local rules, and within that union a deny at any scope beats an allow at any other. A managed deny cannot be relaxed by a project or local allow.</p>
+<p>Where enterprise policy must be the final word, <code>allowManagedPermissionRulesOnly</code> stops user, project and local settings from defining any allow, ask or deny rule at all, so a developer cannot self-grant a permission the organisation intends to withhold. This is why genuine security controls belong in managed settings rather than in a committed project file that a local override could loosen.</p>
+<p>Rules decide which tool calls are allowed; the permission <em>mode</em> decides the default posture around them. There are six, and the difference between them is how much they trust the agent to proceed without a prompt:</p>
+<p><strong>Table 16-4. Permission modes by default posture</strong></p>
+<table>
+<thead>
+<tr><th>Mode</th><th>Posture</th></tr>
+</thead>
+<tbody>
+<tr><td><code>plan</code></td><td>Read-only exploration; no edits or commands run.</td></tr>
+<tr><td><code>default</code></td><td>Prompt for approval on each new tool.</td></tr>
+<tr><td><code>acceptEdits</code></td><td>Auto-accept file edits and common filesystem commands; still gate other shell and network work.</td></tr>
+<tr><td><code>auto</code></td><td>Auto-approve with background safety checks.</td></tr>
+<tr><td><code>dontAsk</code></td><td>Auto-deny anything not pre-approved; the mode for unattended and CI runs.</td></tr>
+<tr><td><code>bypassPermissions</code></td><td>Skip prompts except forced ask rules; isolated containers or throwaway VMs only.</td></tr>
+</tbody>
+</table>
+<p>A managed <code>defaultMode</code> sets the starting posture for a team, and managed settings can remove the dangerous modes org-wide. The safe onboarding ramp runs from <code>plan</code> through <code>default</code> to <code>acceptEdits</code> as trust is earned, not straight to <code>auto</code> or <code>bypassPermissions</code>.<a class="fnref" id="fnref21-8" href="#fn21-8"><sup>8</sup></a></p>
+<h3>MCP Admission</h3>
+<p>MCP servers extend what Claude Code can see and do, so they need the same governance as tools in an application. A local filesystem server, issue-tracker server, cloud server and database server have different risk. Teams should decide which servers are allowed, who owns them, how they are updated and which credentials they receive. “It is just an MCP server” is not a security argument.</p>
+<p>Claude Code gives the architect concrete controls for this supply chain. A project’s committed servers (<code>.mcp.json</code>) stay pending until the workspace is trusted, so cloning an untrusted repository does not silently connect its servers. At the enterprise tier, <code>allowedMcpServers</code> admits only listed servers, a denylist blocks specific ones regardless of the allowlist and <code>allowManagedMcpServersOnly</code> permits only organisation-deployed servers so that nothing connects unless managed policy admits it.<a class="fnref" id="fnref21-9" href="#fn21-9"><sup>9</sup></a></p>
+<h3>Hooks and the Managed-Only Settings</h3>
+<p>Hooks are the third surface. What a hook is, which lifecycle events it fires on and how it allows, blocks or rewrites a tool call are <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>’s subject.<a class="fnref" id="fnref21-10" href="#fn21-10"><sup>10</sup></a> The Professional question is different: a hook is code that a repository can ship, so who is allowed to write one, and what stops somebody else’s hook running on your machine?</p>
+<p>Two constraints govern the answer. The first is adoption. A hook that performs slow unrelated work after every command damages the developer experience, and a hook that fails without actionable output trains users to bypass it — which is worse than having no hook, because the team now believes a control is in place that in practice everyone routes around. A control nobody can tolerate is not a control.</p>
+<p>The second is trust. A committed project hook runs arbitrary commands, which makes it an execution vector when an untrusted repository is cloned. Where that risk matters, <code>allowManagedHooksOnly</code> restricts execution to organisation-deployed hooks so that a project or user hook cannot run at all. <code>disableAllHooks</code> is the managed kill switch, which also turns off a custom status line and <code>@</code> file-suggestion command.</p>
+<p>Those three managed-only settings are the section’s synthesis. Permission rules, MCP servers and hooks are the three surfaces on which a repository can influence what executes on a developer’s machine. <code>allowManagedPermissionRulesOnly</code>, <code>allowManagedMcpServersOnly</code> and <code>allowManagedHooksOnly</code> close each of them in turn, so an organisation can insist that only its own configuration takes effect. This is the guardrail principle at its strongest: where the enforcement itself must not be editable by the repository under review, put it in managed configuration, where a project cannot reach it.</p>
+<p>Guardrails should then be reviewed like code. A useful review asks whether each allowed command, path, server, hook or tool is still needed, whether the scope is narrow enough and whether a deny rule protects the most sensitive assets. Local approvals that helped one developer should not quietly become project policy. Project rules that were safe for one repository should not be copied into another without checking the data and workflow.</p>
+<p><strong>Table 16-5. Guardrail-review signals</strong></p>
+<table>
+<thead>
+<tr><th>Review signal</th><th>Possible action</th></tr>
+</thead>
+<tbody>
+<tr><td>Frequent approval prompts for the same safe command</td><td>Add a narrow project allow rule.</td></tr>
+<tr><td>Developers request broad shell access</td><td>Create a safer script or approve specific command prefixes.</td></tr>
+<tr><td>Hook failures are repeatedly bypassed</td><td>Fix the hook output or review whether the policy is practical.</td></tr>
+<tr><td>An MCP server is rarely used</td><td>Remove it or load it only for workflows that need it.</td></tr>
+<tr><td>A tool touches sensitive data</td><td>Move it behind ask/deny rules, managed policy or a separate workflow.</td></tr>
+</tbody>
+</table>
+<p>The security goal is not to block productivity. It is to make the safe path the easy path. When developers repeatedly fight the environment, the architect should improve the workflow rather than let the team normalise unsafe approvals.</p>
+<h2>Rolling Out to a Team</h2>
+<p>Grounding and guardrails only become an environment when they are handed to people, and that handover should be staged. Start with a small set of workflows, a small group of users and a clear support path. Capture which permissions are requested, which hooks fail, which Skills are used, which commands developers still run manually and where Claude Code produces low-value work. Then tighten the shared configuration before expanding. A broad rollout with no feedback loop turns every developer into a separate experiment.</p>
+<p>Onboarding matters as much as settings. New users should know which repositories are ready for Claude Code, which commands are safe, how to invoke shared Skills, when to ask for approval, where logs go and how to report a bad suggestion. Without onboarding, teams either underuse the tooling or work around the controls.</p>
+<p>Onboarding has three layers that map onto the configuration scopes:</p>
+<ul>
+<li>An enterprise baseline is set once by IT through managed settings and device management.</li>
+<li>Project onboarding is owned by a tech lead who supplies the project instructions, settings and Skills.</li>
+<li>Personal tuning is left to the developer through user and local settings.</li>
+</ul>
+<p>The workspace-trust prompt shown on first opening a repository is the gate that activates the committed project allow rules, so an untrusted clone does not silently inherit them. New developers confirm their setup loaded with <code>/status</code>, <code>/doctor</code> and <code>/context</code> before starting, and their permission posture ramps with earned trust rather than opening broad on day one.</p>
+<h2>Workflow Improvement</h2>
+<p>With the environment in place, the question becomes what to use it for. Claude Code can improve developer workflows across the lifecycle: exploring unfamiliar code, drafting plans, implementing changes, writing tests, debugging failures, reviewing pull requests, generating documentation and running repeatable repository tasks. The common-workflows documentation gives practical examples, but the architectural point is to integrate Claude where it shortens feedback cycles without weakening engineering controls.<a class="fnref" id="fnref21-11" href="#fn21-11"><sup>11</sup></a></p>
+<p>The table below pairs each workflow with the control that keeps it honest. The two columns are the chapter’s two families side by side. The productive pattern depends on grounding, on what the agent has been told about this repository and this task, and the control is the guardrail that holds when that grounding does not.</p>
+<p><strong>Table 16-6. AI-assisted workflows and their controls</strong></p>
+<table>
+<thead>
+<tr><th>Workflow</th><th>Productive pattern</th><th>Control</th></tr>
+</thead>
+<tbody>
+<tr><td>Code exploration</td><td>Ask Claude to map modules, call paths and ownership before editing</td><td>Require source references and avoid speculative conclusions.</td></tr>
+<tr><td>Implementation</td><td>Plan small changes, edit in place, run targeted tests</td><td>Preserve code-review and CI gates.</td></tr>
+<tr><td>Testing</td><td>Generate edge cases, run failing tests, update regression suites</td><td>Do not accept generated tests that merely mirror implementation.</td></tr>
+<tr><td>Refactoring</td><td>Identify narrow seams, make mechanical changes, verify behaviour</td><td>Avoid unrelated style churn.</td></tr>
+<tr><td>Documentation</td><td>Draft from source files, commands and real configuration</td><td>Keep docs portable and current.</td></tr>
+<tr><td>PR review</td><td>Use automated review to find bugs, risks and missing tests</td><td>Review runs in a separate session with fresh context; human review remains accountable for merge.</td></tr>
+<tr><td>CI automation</td><td>Run Claude Code non-interactively on bounded tasks</td><td>Set tool permissions, budgets, timeouts and review requirements.</td></tr>
+</tbody>
+</table>
+<p>The review row carries a condition that is easy to miss. Automated review is only worth its cost when it runs <em>unanchored</em> to the reasoning that produced the code. A session that wrote a change already holds the assumptions behind it, so asking that same session to re-read its work more carefully inherits its blind spots. It re-derives the original justification rather than testing it, and returns confidence instead of information. Asking more insistently does not help, because the problem is the context, not the effort.</p>
+<p>This is the context-isolation logic the book has already applied to subagents (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>) and to CI sessions (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>), reused here. A reviewer needs a <strong>separate session or agent with fresh context</strong>, given the diff and the repository conventions but not the authoring rationale. It then reconstructs intent from the code as a human reviewer would, and disagrees where the code does not support it. Resuming the authoring session to review defeats this, because resumption re-imports exactly the reasoning the fresh reviewer exists to challenge. Humans retain merge authority regardless: the fresh reviewer changes the <em>quality</em> of the signal, not who is accountable for acting on it.</p>
+<p>The best productivity improvements are boring in the right way. They reduce repetitive reading, summarise complex diffs, find missing tests, automate mechanical edits and produce reviewable artefacts. They do not bypass tests, code review, security controls or ownership.</p>
+<h2>Claude Code in CI/CD</h2>
+<p>CI is the environment that tests the distinction hardest, because it removes the human. A developer at a terminal is a live correction loop: they notice confusion, interrupt a wandering session and decline an approval that looks wrong. An unattended run has none of that, so whatever the grounding does not achieve and the guardrails do not cover, nothing covers.</p>
+<p>Non-interactive Claude Code can run inside scripts and CI workflows. There are three surfaces for this, and choosing between them is an architectural decision rather than a matter of habit:</p>
+<ul>
+<li>The GitHub Action responds to repository events such as pull requests, comments and scheduled jobs.</li>
+<li>The non-interactive CLI, <code>claude -p</code>, runs as a step in any shell or build pipeline and composes with pipes.</li>
+<li>The Agent SDK gives programmatic control over tool approval, streaming and message handling for bespoke automation, and the Action is itself built on it.</li>
+</ul>
+<p>A GitHub event selects the Action, a shell step selects <code>claude -p</code> and a need to intercept tool approvals or stream events selects the SDK.<a class="fnref" id="fnref21-12" href="#fn21-12"><sup>12</sup></a> The Action’s own triggers and inputs are documented separately.<a class="fnref" id="fnref21-13" href="#fn21-13"><sup>13</sup></a></p>
+<p>The flags that keep an unattended run from hanging, and <code>--bare</code>’s effect on auto-discovery, are <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>’s material.<a class="fnref" id="fnref21-14" href="#fn21-14"><sup>14</sup></a> What team operation adds is which mode to standardise on and why. A CI run uses <code>acceptEdits</code> for routine file work or, for a locked-down job, <code>dontAsk</code> with an explicit prefix-matched allowlist. Mind the space there, since <code>Bash(git diff *)</code> without it also matches <code>git diff-index</code>. And <code>--bare</code> is not only a reproducibility flag but a fairness one: it stops a pipeline inheriting whichever configuration a developer happens to have locally, so a green build on one machine means the same thing on every other.</p>
+<p>For CI, define:</p>
+<p><strong>Table 16-7. CI/CD decisions</strong></p>
+<table>
+<thead>
+<tr><th>Area</th><th>Decision</th></tr>
+</thead>
+<tbody>
+<tr><td>Trigger</td><td>Which event starts the workflow and who can trigger it?</td></tr>
+<tr><td>Prompt</td><td>What exact task is Claude allowed to perform?</td></tr>
+<tr><td>Tools</td><td>Which commands, files, MCP servers and network paths are available?</td></tr>
+<tr><td>Budget</td><td>What model, turn limit, time limit and spend limit apply?</td></tr>
+<tr><td>Output</td><td>Should Claude comment, open a PR, commit to a branch or only report?</td></tr>
+<tr><td>Review</td><td>Which human or automated gate approves changes, and what makes that gate unbypassable?</td></tr>
+<tr><td>Secrets</td><td>Which credentials are available, are they necessary and can they be short-lived?</td></tr>
+</tbody>
+</table>
+<p>Two of those decisions have a stronger and a weaker form. For secrets, a stored long-lived API key works, but federated authentication is stronger. Running on Bedrock through GitHub’s OIDC provider, or on Vertex through Workload Identity Federation, issues short-lived credentials that rotate automatically. That turns credential rotation from a procedure someone must remember into a platform guarantee.</p>
+<p>For budget, a turn or spend limit bounds a run. But <code>--output-format json</code> reports the exact cost of each invocation, so a pipeline step can read it and fail the build above a threshold, and a dedicated CI workspace with its own limits stops automation competing with production for capacity.</p>
+<p>Because <code>claude -p</code> reads standard input, it composes with any command-line tool. Piping a diff or a log tail into it, as in <code>git diff main | claude -p "review these changes for security issues"</code>, feeds the data directly. That is also a least-privilege win, because supplying the diff on standard input removes the need to grant the agent a tool to read the repository itself.</p>
+<p>Use CI automation for bounded tasks: triaging simple issues, drafting review comments, updating generated docs, proposing test additions or running scheduled checks. Be cautious with automation that can merge, deploy, rotate credentials, delete resources or approve its own work.</p>
+<p>The output and review rows depend on one another, and together they produce the chapter’s clearest guardrail. Restricting an automated job to opening a pull request only holds if the target branch cannot be written any other way, so <strong>protected branches</strong> are the mechanism that makes “a human reviews and merges” deterministic rather than conventional.</p>
+<p>Branch protection on the default and release branches, with required reviews, required status checks and no direct pushes, converts the review requirement from a team agreement into an enforceable rule for the actors covered by the configuration. Check bypass permissions, administrator exceptions and alternate write paths before claiming the review is mandatory. Instructing an agent not to merge its own work is a suggestion; a protected branch that will not accept the merge is the control.</p>
+<p>When an agent stalls partway through a task, the tempting remedy is to widen its permissions until it can finish. That is usually the wrong move. Fix the workflow boundary, supply the missing context or require a human gate. Do not turn operational friction into permanent over-permissioning.</p>
+<h2>Debugging Operational Issues</h2>
+<p>Debugging Claude Code and Claude systems requires the same discipline as debugging any distributed workflow: identify the failing layer, reproduce the issue, gather traces, make one change and verify.</p>
+<p>For a team environment, the first question is which of the two families produced the behaviour. Either the grounding did not reach the agent — the instruction file was missing, stale, overloaded or simply not loaded for the path in question — or a guardrail fired, and a permission rule, sandbox, hook or managed policy stopped the work. The remedies are entirely different, and the failure layers sort along that line.</p>
+<p><strong>Table 16-8. Debugging failure layers</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely layer</th></tr>
+</thead>
+<tbody>
+<tr><td>Claude ignores repository conventions</td><td>Missing, stale or overloaded project instructions.</td></tr>
+<tr><td>A command is blocked</td><td>Permission rule, sandbox, hook or managed policy.</td></tr>
+<tr><td>A workflow behaves differently for one developer</td><td>Scope precedence, local settings, credentials, environment variables.</td></tr>
+<tr><td>CI automation times out</td><td>Prompt too broad, tool loop, dependency install, no turn or time budget.</td></tr>
+<tr><td>MCP tool fails</td><td>Server configuration, authentication, network access, schema mismatch.</td></tr>
+<tr><td>Review comments are low quality</td><td>Prompt too vague, missing repository context, no review rubric.</td></tr>
+</tbody>
+</table>
+<p>Claude Code exposes a diagnostic toolkit for exactly this triage. <code>/context</code> shows what actually loaded into the context window and is the first check when Claude ignores a convention, since a subdirectory <code>CLAUDE.md</code> or a skill may simply not be present. <code>/doctor</code> runs an automated setup checkup for invalid settings and configuration drift, while <code>/permissions</code>, <code>/hooks</code> and <code>/mcp</code> show the resolved rules, active hooks and server connection state.</p>
+<p>Two further switches cover the cases those commands cannot reach. When a customisation is the suspected cause, <code>--safe-mode</code> disables project and user instructions, skills, plugins, hooks and MCP servers so the behaviour can be reproduced against a clean baseline and each surface reintroduced one at a time. For a run inside a pipeline, where none of the interactive commands are available, <code>--debug</code> — optionally filtered to categories such as <code>api,mcp</code> — and <code>--verbose</code> turn an otherwise opaque agent into an auditable trace. The discipline is the same as the rest of the chapter: locate the failing layer with evidence before changing it.<a class="fnref" id="fnref21-15" href="#fn21-15"><sup>15</sup></a></p>
+<p>For production Claude applications, carry the same root-cause thinking from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a>. Is the failure in prompt, context, retrieval, model configuration, tool execution, permissions, rate limits or downstream service behaviour? Logs should include enough detail to answer without recreating the entire incident from memory.</p>
+<p>Three operational signals sharpen that triage at the API layer, and their full treatment is <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a>’s.<a class="fnref" id="fnref21-16" href="#fn21-16"><sup>16</sup></a></p>
+<ul>
+<li><strong><code>stop_reason</code></strong> is the first check for model-level misbehaviour. An agentic loop advances only on <code>tool_use</code>, so a loop that never terminates usually means malformed or missing tool results, and a <code>refusal</code> must not be retried with the same prompt.</li>
+<li><strong>HTTP errors</strong> split cleanly for retry. Transient failures such as rate limits, server errors and overloads retry with exponential backoff honouring the <code>retry-after</code> header, while a bad request or an authentication or permission error will fail identically on retry and should not be repeated.</li>
+<li><strong><code>request_id</code></strong>, returned on every response, is the identifier support needs to correlate an application trace with a specific API call, so it belongs in the logs.</li>
+</ul>
+<p>Do not “debug” by broadening access. If a command is blocked, inspect why. It may be correctly blocked. If an MCP server cannot access a resource, inspect credentials, network path and server policy. If Claude Code fails in CI, inspect the actual prompt, permissions, working directory, changed files and command output. The strongest fix preserves the intended boundary.</p>
+<h2>Keeping the Environment Working</h2>
+<p>Everything so far describes an environment at the moment it is built. Keeping it working is a separate job, and it has three parts: the assets that let other people operate it, the pruning that stops it accreting, and the metrics that say whether any of it is helping.</p>
+<h3>Operational Enablement</h3>
+<p>Operational enablement means the team can keep using and improving the system after the first expert leaves. For developer tooling, that means onboarding docs, shared Skills, known-good commands, troubleshooting guides, examples and ownership for configuration.</p>
+<p><strong>Table 16-9. Operational-enablement assets</strong></p>
+<table>
+<thead>
+<tr><th>Enablement asset</th><th>Why it matters</th></tr>
+</thead>
+<tbody>
+<tr><td>Team setup guide</td><td>Reduces inconsistent local environments.</td></tr>
+<tr><td>Approved workflow catalogue</td><td>Shows where Claude Code should be used and where it should not.</td></tr>
+<tr><td>Skills library</td><td>Captures repeatable procedures in reviewable form.</td></tr>
+<tr><td>Permission policy</td><td>Makes safe defaults visible.</td></tr>
+<tr><td>Hook documentation</td><td>Explains why automated checks run and how to fix failures.</td></tr>
+<tr><td>CI playbook</td><td>Defines triggers, budgets, outputs and review flow.</td></tr>
+<tr><td>Incident notes</td><td>Turns failures into better workflows and regression checks.</td></tr>
+</tbody>
+</table>
+<p>Note that the list spans both families and, for the guardrails, documents the reasoning as well as the rule. A permission policy nobody can explain and a hook nobody can fix are enforced but not owned, and an unowned control is one bad week away from being disabled.</p>
+<h3>Avoiding Tool Sprawl</h3>
+<p>Every asset in that list is also a liability, which is why enablement has to be paired with pruning. Developer teams love adding tools. Every new MCP server, Skill, hook, plugin, CI trigger or script can be valuable, but each also creates maintenance, permissions and cognitive load. Tool sprawl in developer environments mirrors capability bloat in production agents.</p>
+<p>Before adding a new tool, ask:</p>
+<ol>
+<li>What workflow does it improve?</li>
+<li>Who owns it?</li>
+<li>What permissions does it need?</li>
+<li>How is it updated?</li>
+<li>How does a developer know when to use it?</li>
+<li>How is failure diagnosed?</li>
+<li>What existing tool or Skill could cover the same need?</li>
+</ol>
+<p>Remove stale tools. Consolidate overlapping Skills. Keep tool names and descriptions clear. Review MCP server access. Audit CI automations that still run after their original project ends. A lean developer environment improves both safety and adoption.</p>
+<h3>Adoption and Governance Metrics</h3>
+<p>Assets and pruning are judgement calls, and judgement needs evidence. Developer-productivity work needs its own evaluation, or teams mistake activity for improvement. Track whether Claude Code shortens real workflows and whether the controls hold.</p>
+<p><strong>Table 16-10. Adoption and governance metrics</strong></p>
+<table>
+<thead>
+<tr><th>Metric</th><th>What it shows</th></tr>
+</thead>
+<tbody>
+<tr><td>Time to first reviewed PR</td><td>Whether AI assistance reduces the exploration and implementation cycle.</td></tr>
+<tr><td>CI pass rate on AI-assisted changes</td><td>Whether generated changes arrive reviewable.</td></tr>
+<tr><td>Review defect density</td><td>Whether automation is shifting work onto reviewers.</td></tr>
+<tr><td>Permission-denial rate</td><td>Whether policy is correctly constraining risky work or blocking normal work.</td></tr>
+<tr><td>Hook failure reason</td><td>Whether deterministic checks are actionable.</td></tr>
+<tr><td>Skill reuse</td><td>Whether repeatable practices are spreading.</td></tr>
+<tr><td>Incident count</td><td>Whether productivity tooling is creating operational risk.</td></tr>
+</tbody>
+</table>
+<p>The metrics split along the same line as everything else. Time to first reviewed PR, CI pass rate, review defect density and Skill reuse say whether the grounding is working and reaching people. Permission-denial rate and hook failure reason say whether the guardrails are calibrated rather than merely present. Incident count says whether the two together are holding.</p>
+<p>Use these metrics to tune the environment:</p>
+<ul>
+<li>A high denial rate may mean the workflow needs a safer approved command, not looser global access.</li>
+<li>Low Skill reuse may mean the Skill is hard to discover or too verbose.</li>
+<li>A CI pass-rate drop after introducing AI-generated PRs means the automation needs a narrower task, better verification or a different review gate.</li>
+</ul>
+<p>Measure developer productivity carefully. Lines of code generated is a weak metric. Better signals include time to understand a module, time to first tested PR, review defects found before merge, CI pass rate, escaped defects, migration throughput, documentation freshness and developer satisfaction. Productivity gains that increase review burden or production incidents are not gains.</p>
+<h2>Worked Example: Team Migration Workflow</h2>
+<p>A platform team must migrate dozens of services to a new internal logging library. In the old process, each service owner reads migration notes, searches the codebase, edits configuration, updates tests and opens a PR. Progress is slow and inconsistent.</p>
+<p>A Professional Claude Code workflow does not simply tell developers to “ask Claude to migrate the service”. It builds both halves of the environment and assigns each requirement to the half that can hold it.</p>
+<p>The grounding is a project Skill containing the migration rules, examples, verification commands, rollback notes and review checklist. It is the right mechanism because the migration is a repeatable multi-step procedure with supporting assets, and because it loads only for the services being migrated rather than sitting in every session’s context.</p>
+<p>The guardrails carry everything that must not depend on the agent’s attention:</p>
+<ul>
+<li>Project settings allow the relevant build and test commands but deny secrets and deployment commands.</li>
+<li>A hook warns if generated changes touch protected directories, and it is written to run fast and fail with an actionable message, so developers fix the cause rather than route around it.</li>
+<li>CI runs a bounded Claude Code job to propose migration PRs on a branch under <code>dontAsk</code> with an explicit allowlist.</li>
+<li>A second, separate job reviews each proposed PR from the diff alone, with no access to the migrating session’s reasoning.</li>
+<li>Branch protection on the trunk means the migration job cannot land a change even if it tries, which is what makes “a human reviews and merges” a fact about the platform rather than a line in the Skill.</li>
+</ul>
+<p>The rollout is staged: one service family first, with the requested permissions, failed hooks and unused instructions captured before the workflow is offered more widely.</p>
+<p>The workflow measures success: services migrated per week, CI pass rate, review findings, rollback rate and time saved. Failures become Skill updates and regression cases. If one service family needs a different pattern, the team adds a variant to the Skill rather than relying on ad hoc prompts.</p>
+<p>The result is productivity with governance. Claude Code accelerates the repetitive parts, while tests, permissions, hooks, review and ownership keep the work safe.</p>
+<h2>Exam Judgement</h2>
+<p>Professional Domain 7 questions are usually practical. They ask how to make a team more effective without sacrificing control.</p>
+<p>Use this judgement sequence:</p>
+<ol>
+<li>Ask whether the requirement needs grounding or a guardrail: does the team need Claude to know something, or does it need an outcome to hold regardless of what Claude decides?</li>
+<li>Identify the failing layer — individual prompting, shared configuration, permissioning, workflow design, CI automation or debugging — before proposing a fix.</li>
+<li>Place durable grounding in project instructions and Skills, and keep it lean through conditional loading.</li>
+<li>Place hard requirements in permissions, hooks, CI gates or protected branches, and in managed settings where the repository under review must not be able to reach them.</li>
+<li>Keep automation bounded and observable.</li>
+<li>Diagnose blocked workflows before expanding access.</li>
+</ol>
+<p>The mismatch to watch for is a rule stated where the situation requires enforcement: a <code>CLAUDE.md</code> line telling the agent not to touch production, a prompt instructing a CI job not to merge, a team agreement that reviews will happen. Each is grounding doing a guardrail’s job, and each holds only for as long as nothing goes wrong. If an automated job must not merge, the protected branch is what makes that true.</p>
+<p>Watch also for review arrangements that keep a human in the loop but destroy the review signal. Asking the authoring session to check its own work again, however carefully, fails even though a human still merges, because a reviewer anchored to the original reasoning cannot see past it. The sound design moves review into a separate session or agent with fresh context.</p>
+<p>Permission modes carry a similar trap. Setting a new team or an unattended job to <code>bypassPermissions</code> or <code>auto</code> to remove friction is the wrong instinct. <code>bypassPermissions</code> belongs to isolated throwaway environments, and the safe posture ramps from <code>plan</code> to <code>default</code> to <code>acceptEdits</code> as trust is earned, while an unattended CI job runs <code>dontAsk</code> against an explicit allowlist.</p>
+<p>Wrong answers tend to rely on heroics: every developer writes their own prompt, the CI agent has broad access “just in case”, hooks run large unrelated test suites after every command or Claude is allowed to approve and merge its own output. Productivity has to be repeatable and accountable.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>A team environment combines grounding with guardrails.</strong> Instructions, path rules and Skills supply knowledge and procedures; permissions, hooks and execution boundaries constrain actions. Put each requirement in a mechanism that can support it rather than treating guidance as enforceable policy.</li>
+<li><strong>Configuration scope determines reach and ownership.</strong> Managed policy, project configuration, user preferences and local settings have different audiences. Keep organisation enforcement outside the repository under review and inspect effective configuration rather than treating a committed file as the whole environment.</li>
+<li><strong>Grounding must remain lean and maintained.</strong> Bootstrap <code>CLAUDE.md</code>, share imports and scope rules to relevant paths. Use Skills for procedures; <code>disable-model-invocation</code> restricts automatic loading, not every tool capable of performing the same operation. Keep consequential actions independently controlled.</li>
+<li><strong>Distribution needs version identity and a recovery plan.</strong> Record each artefact’s audience, owner and effective version for its product surface. Withdraw defective versions, address in-flight and already-produced work and verify replacement outputs before treating distribution as recovery.</li>
+<li><strong>Permissions and MCP admission require verification.</strong> Deny rules take precedence over allows; permission mode sets default behaviour. Check server ownership, credentials and managed restrictions. Workspace trust gates a cloned repository’s committed allow rules and servers, while its deny and ask rules apply at once, but a committed hook is an execution route of its own, so review effective access.</li>
+<li><strong>Hooks are executable controls with their own trust boundary.</strong> Test denial, missing state and failure behaviour and verify which hook sources may run under managed policy. Keep checks fast and actionable; a hook that is slow or fails unhelpfully gets routed around, and a routinely bypassed check does not provide dependable enforcement.</li>
+<li><strong>Rollout needs a small cohort and layered onboarding.</strong> Assign owners for enterprise, project and personal configuration. Verify loaded instructions and requested approvals, then improve the workflow before expansion instead of making every developer discover the same failures.</li>
+<li><strong>Productive workflows preserve engineering controls.</strong> Use assistance for exploration, implementation, testing, review and documentation while retaining ownership, tests and merge gates. Give an automated reviewer the diff and the repository conventions but not the authoring rationale; a separate session reduces anchoring without guaranteeing independent or correct judgement.</li>
+<li><strong>Unattended runs need a bounded runtime.</strong> Choose the GitHub Action for repository events, <code>claude -p</code> for scripts or the Agent SDK for application orchestration. Specify configuration, permissions, credentials and budgets; protected branches enforce merge requirements after the agent proposes changes.</li>
+<li><strong>Debugging locates the failing layer before changing access.</strong> <code>/context</code>, <code>/permissions</code>, <code>/hooks</code> and <code>/mcp</code> expose effective configuration; <code>/doctor</code> checks installation health. Compare with <code>--safe-mode</code> and inspect <code>--debug</code> traces. A blocked action may indicate a working control, not a permission defect.</li>
+<li><strong>Enablement assets need owners and pruning.</strong> Maintain setup guidance, approved workflows, Skills, permission rationale, hook documentation and incident runbooks. Remove obsolete servers and automations, consolidate overlaps and retain enough explanation for someone other than the author to support the environment.</li>
+<li><strong>Measure outcomes and control health together.</strong> Track cycle time, tested changes, defects, review effort, incidents and developer experience. Generated volume and session counts measure activity; a gain that shifts cost or risk to reviewers and production needs reassessment.</li>
+</ul>
+<p>The <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-conclusion">Conclusion</a> turns these mechanisms and architectural decisions into a readiness check across both certifications and a practical approach to the examination.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Which Claude Code configuration belongs in managed settings, and which belongs in project settings?</strong></li>
+<li><strong>A developer asks to allow all shell commands because a workflow is blocked.</strong> What should the architect inspect first?</li>
+<li><strong>When is a Skill a better choice than adding more instructions to <code>CLAUDE.md</code>?</strong></li>
+<li><strong>What constraints should a non-interactive Claude Code CI workflow include before it can write changes?</strong></li>
+<li><strong>A team’s Claude Code hooks slow every command and fail with unclear messages.</strong> What operational problem has the team created?</li>
+<li><strong>A new developer is told to set the permission mode to <code>bypassPermissions</code> so nothing interrupts their first week.</strong> Why is that wrong, and what posture should they use instead?</li>
+<li><strong>A CI job runs <code>claude -p</code> in <code>default</code> permission mode and hangs until it times out.</strong> What causes this, and which two settings fix it?</li>
+<li><strong>A pipeline needs Claude Code to review a diff for security issues.</strong> How can it do so without granting the agent a tool to read the repository, and how would you cap the job’s cost?</li>
+<li><strong>A team writes “never modify files under <code>infra/production/</code>” into its project <code>CLAUDE.md</code>, and a service is modified there anyway.</strong> Why did the instruction not hold, and where should the requirement have been placed?</li>
+<li><strong>Revision B of case-summary assigns the wrong owner, while a repository team and an API application still use revision A.</strong> How would you establish the affected audience, stop propagation, restore service and handle drafts already produced?</li>
+<li><strong>A CI job proposes a migration PR, and the team wants it reviewed before merge. A developer suggests resuming the session that wrote the change and asking it to check its own work more carefully.</strong> Why does that fail even though a human still merges, and what arrangement produces a useful review?</li>
+<li><strong>A platform team is ready to give thirty developers a configured Claude Code environment and proposes enabling everyone on the same day.</strong> What should happen instead, and who owns each layer of the onboarding?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn21-1">Anthropic’s Claude Code settings documentation lists the managed, user, project and local configuration scopes and the precedence between them. https://code.claude.com/docs/en/settings <a class="back" href="#fnref21-1">↩︎</a></li>
+<li id="fn21-2">Anthropic’s memory documentation describes <code>CLAUDE.md</code>, the <code>/init</code> bootstrap and the <code>@</code>-import mechanism for sharing instructions across repositories. https://code.claude.com/docs/en/claude-md <a class="back" href="#fnref21-2">↩︎</a></li>
+<li id="fn21-3">Anthropic’s Skills documentation describes packaging instructions, scripts, examples and supporting assets that load only when relevant. https://code.claude.com/docs/en/skills <a class="back" href="#fnref21-3">↩︎</a></li>
+<li id="fn21-4">Anthropic’s dedicated organisation guide documents owner provisioning and removal of Skills for Team and Enterprise organisations. https://support.claude.com/en/articles/13119606-provision-and-manage-skills-for-your-organization <a class="back" href="#fnref21-4">↩︎</a></li>
+<li id="fn21-5">Anthropic’s plugin administration guide describes Enterprise group preferences, overlapping membership and manual or GitHub-synchronised marketplace updates. https://support.claude.com/en/articles/13837433-manage-plugins-for-your-organization <a class="back" href="#fnref21-5">↩︎</a></li>
+<li id="fn21-6">Anthropic’s API Skills guide describes identifying custom Skills and selecting specific versions for requests. https://platform.claude.com/docs/en/build-with-claude/skills-guide <a class="back" href="#fnref21-6">↩︎</a></li>
+<li id="fn21-7">Anthropic’s permissions documentation describes allow, ask and deny rules, how they merge across scopes and why deny takes precedence. https://code.claude.com/docs/en/permissions <a class="back" href="#fnref21-7">↩︎</a></li>
+<li id="fn21-8">The same permissions documentation describes the permission modes and the default posture each one sets, including the modes an organisation can remove entirely. https://code.claude.com/docs/en/permissions <a class="back" href="#fnref21-8">↩︎</a></li>
+<li id="fn21-9">Anthropic’s Claude Code MCP documentation describes configuring servers and the managed controls that restrict which servers may connect. https://code.claude.com/docs/en/mcp <a class="back" href="#fnref21-9">↩︎</a></li>
+<li id="fn21-10">Anthropic’s hooks reference lists the Claude Code lifecycle events a hook can bind to, and what each event passes to the command it runs. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref21-10">↩︎</a></li>
+<li id="fn21-11">Anthropic’s common-workflows documentation gives worked examples of Claude Code applied to exploration, implementation, testing, review and documentation tasks. https://code.claude.com/docs/en/common-workflows <a class="back" href="#fnref21-11">↩︎</a></li>
+<li id="fn21-12">Anthropic’s documentation on running Claude Code programmatically describes the non-interactive <code>claude -p</code> surface and the flags that bound an unattended run. https://code.claude.com/docs/en/headless <a class="back" href="#fnref21-12">↩︎</a></li>
+<li id="fn21-13">Anthropic’s GitHub Actions documentation describes the Action that responds to repository events, which is itself built on the non-interactive surface. https://code.claude.com/docs/en/github-actions <a class="back" href="#fnref21-13">↩︎</a></li>
+<li id="fn21-14">Anthropic’s CLI reference documents the flags controlling discovery and reproducibility for a non-interactive run. https://code.claude.com/docs/en/cli-reference <a class="back" href="#fnref21-14">↩︎</a></li>
+<li id="fn21-15">Anthropic’s configuration-debugging documentation describes the diagnostic commands and verbose output used to establish which layer produced a behaviour. https://code.claude.com/docs/en/debug-your-config <a class="back" href="#fnref21-15">↩︎</a></li>
+<li id="fn21-16">Anthropic’s guidance on handling stop reasons documents the values a response can carry, and the error reference classifies which failures are worth retrying and records the <code>request_id</code> returned on every response. https://platform.claude.com/docs/en/api/handling-stop-reasons <a class="back" href="#fnref21-16">↩︎</a></li>
+</ol></section>
+
+</body></html>

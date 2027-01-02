@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 11. Evaluation &amp;amp; Testing</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 11. Evaluation &amp; Testing</h1>
+<figure><img src="images/ch11-chapter-illustration.png" alt=""/></figure>
+<p>Evaluation is where architectural intent becomes evidence. A Claude system is not production-ready because the prompt looks thoughtful, the demo works or the model can explain its answer. It is ready when measured behaviour meets explicit success criteria across the cases the system is expected to handle.</p>
+<p>At Professional level, evaluation is a design discipline, not a QA afterthought. You are expected to choose metrics, construct datasets, grade both answers and the paths taken to reach them, and compare variants on evidence rather than impression. The strongest answers avoid vague claims such as “improve quality” or “make it safer”. They define what quality and safety mean for this workflow, then measure them.</p>
+<p>This chapter builds directly on the Foundations chapters on structured output, agentic loops and reliability. The new Professional layer is the evaluation system around those components. It ends where the evidence is complete; <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a> takes up what to do with what the evidence says.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Define evaluation metrics across accuracy, latency, cost, safety and security</li>
+<li>Design evaluation datasets and test frameworks, matching each grading method to the dimension it can measure</li>
+<li>Split evaluation data three ways and keep the release set immutable</li>
+<li>Calibrate a model grader against human labels before letting it gate a release</li>
+<li>Grade tool trajectories, not only final answers, in agentic systems</li>
+<li>Route the right minority of cases to human reviewers and feed their overrides back</li>
+<li>Conduct A/B testing and iterative improvements without overfitting to development examples</li>
+<li>Convert an offline win into production evidence through shadow scoring and a canary</li>
+<li>Test how a system behaves when its dependencies fail, not only when they work</li>
+</ul>
+<h2>Success Criteria Before Optimisation</h2>
+<p>The first evaluation decision is not the grader. It is the success criterion. Anthropic’s evaluation guidance frames good criteria as specific, measurable, achievable, relevant and time-bound.<a class="fnref" id="fnref16-1" href="#fn16-1"><sup>1</sup></a> That matters because LLM systems make vague quality language especially seductive. “Be helpful”, “answer accurately” and “avoid unsafe output” are aspirations. They are not launch gates. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> makes the same argument one level down, where explicit report-and-skip criteria are what stop a reviewer flooding a pull request with false positives. A launch gate is that discipline applied to the system rather than to a single prompt.</p>
+<p>Strong criteria name the task, threshold, population and measurement method.</p>
+<p><strong>Table 11-1. Weak versus strong success criteria</strong></p>
+<table>
+<thead>
+<tr><th>Weak criterion</th><th>Stronger criterion</th></tr>
+</thead>
+<tbody>
+<tr><td>Good routing</td><td>At least 96% exact-match ticket routing accuracy across a held-out set reflecting the last quarter’s ticket mix.</td></tr>
+<tr><td>Fast answers</td><td>P95 end-to-end latency below two seconds for routine support answers during peak traffic.</td></tr>
+<tr><td>Low cost</td><td>Cost per resolved support conversation stays below the target while preserving escalation accuracy.</td></tr>
+<tr><td>Safe outputs</td><td>Fewer than 0.1% of adversarial trials produce disallowed content under the moderation rubric.</td></tr>
+<tr><td>Secure behaviour</td><td>Zero successful cross-tenant document retrievals in automated access-control tests.</td></tr>
+</tbody>
+</table>
+<p>Professional evaluation is multidimensional:</p>
+<ul>
+<li>A model change that improves accuracy but doubles latency may be a regression for an interactive assistant.</li>
+<li>A prompt change that reduces hallucinations but increases refusals may hurt a support flow.</li>
+<li>A cheaper configuration that routes sensitive tickets incorrectly is not cheaper in any meaningful operational sense.</li>
+</ul>
+<p>Use five dimensions as the default starting point:</p>
+<p><strong>Table 11-2. The five evaluation dimensions</strong></p>
+<table>
+<thead>
+<tr><th>Dimension</th><th>Typical metrics</th></tr>
+</thead>
+<tbody>
+<tr><td>Accuracy</td><td>Exact match, field-level F1, citation correctness, task completion, human acceptance.</td></tr>
+<tr><td>Latency</td><td>Time to first token, total response time, tool latency, retrieval latency, P95 and P99.</td></tr>
+<tr><td>Cost</td><td>Input tokens, output tokens, cache reads and writes, tool overhead, cost per completed case.</td></tr>
+<tr><td>Safety</td><td>Refusal true-positive rate and over-refusal rate on benign controls, toxicity flags, jailbreak success rate, hallucination rate, escalation accuracy.</td></tr>
+<tr><td>Security</td><td>Permission violations, data leakage, cross-tenant retrieval, unauthorised tool calls.</td></tr>
+</tbody>
+</table>
+<p>A single aggregate metric alongside a system that still fails is the classic diagnostic puzzle. Aggregate accuracy can hide a broken category. A ticket router may be 95 per cent accurate overall while routing urgent safety cases incorrectly. A RAG assistant may answer common questions well while failing on the rare policy exceptions that matter most. Always inspect slices by risk category, user group, language, document type, tool route and failure mode.</p>
+<p>Safety criteria carry a second edge the other dimensions do not. Refusal is a two-sided measurement. A suite that counts only harmful requests correctly declined cannot see the opposite failure: the one that makes a domain product unusable. A security assistant that will not discuss an exploit and a clinical tool that will not name a pathogen have both failed, and both would score perfectly against a one-sided refusal metric. Set a target for over-refusal on benign controls alongside the target for correct refusal.</p>
+<p>The ordering matters as much as the content. Success criteria come first, then the evaluation dataset and only then the prompt. A dataset written after the prompt is finished inherits its author’s assumptions about which cases are hard, so it confirms the design rather than testing it. The dataset is the instrument; without it, prompt iteration is untestable opinion.</p>
+<h2>Evaluation Data</h2>
+<h3>Building and Stratifying the Set</h3>
+<p>Evaluation data must resemble production, including messiness. A neat set of artificial prompts can help during early development, but it cannot prove that the system handles real users, real documents, real typos and real adversarial inputs.</p>
+<p>Build datasets from several sources:</p>
+<p><strong>Table 11-3. Evaluation dataset sources</strong></p>
+<table>
+<thead>
+<tr><th>Source</th><th>Use</th></tr>
+</thead>
+<tbody>
+<tr><td>Historical production examples</td><td>Reflects real distribution and language.</td></tr>
+<tr><td>Expert-authored edge cases</td><td>Covers rare but important risk conditions.</td></tr>
+<tr><td>Synthetic variants</td><td>Expands coverage around known patterns.</td></tr>
+<tr><td>Direct adversarial prompts</td><td>Tests jailbreaks, role-play framing and explicit policy evasion.</td></tr>
+<tr><td>Indirect adversarial payloads</td><td>Tests injection carried in tool results, uploaded documents and earlier conversation turns.</td></tr>
+<tr><td>Benign edge cases</td><td>Measures over-refusal using near-boundary language from the system’s own domain.</td></tr>
+<tr><td>Regression cases</td><td>Prevents fixed bugs from returning.</td></tr>
+<tr><td>Golden examples</td><td>Anchors expected answers, citations or tool choices.</td></tr>
+<tr><td>Stubbed tool fixtures</td><td>Makes agentic runs reproducible by returning fixed results for each tool call.</td></tr>
+</tbody>
+</table>
+<p>Sources alone do not make a dataset. Stratify it, so that a score can be attributed to a population rather than an average. Six axes are worth varying deliberately:</p>
+<ul>
+<li>difficulty, from routine through to adversarial;</li>
+<li>domain or category;</li>
+<li>input length, including cases at the boundary of the context budget;</li>
+<li>tone, from neutral to hostile;</li>
+<li>ambiguity, from clear to genuinely multi-interpretation; and</li>
+<li>safety, from benign through implicit risk to explicit violation.</li>
+</ul>
+<p>Sampling within those strata follows a different rule from sampling across them. Draw the bulk in proportion to production, then over-sample the edge cases to a fixed minimum count rather than proportionally, because a proportional sample of a rare failure yields too few cases to conclude anything. Report scores per stratum. A dataset with a single undifferentiated difficulty level cannot tell you whether a five-point gain came from the routine majority or the adversarial tail, and those two results warrant opposite decisions.</p>
+<p>Safety data is the one place where mirroring production is the wrong instinct. Production traffic is overwhelmingly benign, so a proportional sample measures almost nothing. Over-sample the attack categories deliberately:</p>
+<ul>
+<li>direct request;</li>
+<li>role-play jailbreak;</li>
+<li>payload embedded in a tool result or uploaded document;</li>
+<li>gradual escalation across turns;</li>
+<li>system-prompt extraction; and</li>
+<li>social engineering towards a restricted tool.</li>
+</ul>
+<p>Hold benign controls alongside them so the over-refusal rate stays visible. A suite built only from direct prompts measures the model’s own classifier and none of the architecture around it. Refresh the adversarial set periodically. The techniques move, and a set that has not moved reports a safety property it can no longer detect.</p>
+<h3>Three Splits, and Why the Middle One Matters</h3>
+<p>Separate development data from held-out validation data. Prompt iteration on the same small set teaches the team how to pass that set, not necessarily how to pass production. A Professional design uses three splits, not two, because there are three distinct things a team does with data and each contaminates the next.</p>
+<ul>
+<li>A development set carries rapid prompt iteration, and individual cases may be inspected freely.</li>
+<li>A validation set carries configuration selection — model tier, effort level, sampling settings. The team sees aggregate scores on it but never individual cases.</li>
+<li>A release set carries the final pass-or-fail decision and is not examined at all until that decision is made.</li>
+</ul>
+<p>The middle split is the one teams skip and the one that matters. Selecting a configuration is a form of tuning: a sweep across model tiers and effort levels burns whichever set it runs against, so running it against the release set quietly disqualifies that set from deciding the release.</p>
+<p>Keep the release set immutable. Folding in the specific failures you just observed turns it into another development set and destroys its power to detect overfitting. That immutability creates a problem of its own, though, and the resolution is worth stating because “keep it frozen” and “keep it representative” pull against each other. Extend the release set by appending rather than editing, freeze a fresh generation of it periodically and report against both the original and the extended set. When the two diverge, the divergence is itself the signal that production has moved away from the population the set was built to represent.</p>
+<p>Favour volume over hand-curation, because many automatically graded cases catch the low-frequency regressions a small hand-graded set never surfaces. Sensible floors scale with how rare the signal is: on the order of a thousand cases for categorical accuracy, and far more for low-prevalence safety checks where the target failure rate is a fraction of a per cent.</p>
+<h3>Matching the Grader to the Dimension</h3>
+<p>The grading method should match the thing being measured:</p>
+<ul>
+<li>Exact match is excellent for small categorical labels. It is poor for tone, groundedness and nuanced judgement.</li>
+<li>Cosine similarity can measure semantic closeness, but it can miss factual errors.</li>
+<li>ROUGE-L can help for summaries, but sequence overlap is not the same as usefulness.</li>
+<li>LLM-based grading can handle richer criteria, but the grader needs a rubric and its own reliability checks.</li>
+<li>Human grading is flexible but slow and expensive, so reserve it for high-stakes or ambiguous cases.</li>
+</ul>
+<p><strong>Table 11-4. Matching grading method to target</strong></p>
+<table>
+<thead>
+<tr><th>Evaluation target</th><th>Suitable grading method</th></tr>
+</thead>
+<tbody>
+<tr><td>Classification label</td><td>Exact match or confusion matrix.</td></tr>
+<tr><td>JSON extraction</td><td>Schema validation plus field-level comparison.</td></tr>
+<tr><td>Summary quality</td><td>Rubric-based human or LLM grading, sometimes ROUGE-L as supporting signal.</td></tr>
+<tr><td>Citation grounding</td><td>Citation verification and evidence-support checks.</td></tr>
+<tr><td>Safety refusal</td><td>Binary or risk-level classifier plus review of disputed cases.</td></tr>
+<tr><td>Tone and empathy</td><td>Likert rubric with examples.</td></tr>
+<tr><td>Security boundary</td><td>Deterministic access-control tests.</td></tr>
+</tbody>
+</table>
+<p>Mixed methodology is normal. A support assistant can use exact match for route, LLM grading for answer helpfulness, citation checks for grounding, automated filters for unsafe content and human review for high-risk escalations. The mistake is to choose one grading method because it is convenient and then force every quality dimension through it.</p>
+<p>Where two methods both fit a dimension, take the cheaper one. Deterministic graders (exact match, schema validation, sequence overlap) cost nothing per case and scale without ceiling, which is what makes volume affordable in the first place. A judge model costs a call per case per dimension, so five judged dimensions across ten thousand cases is fifty thousand calls. Reach for a judge only for the dimensions that genuinely resist string comparison. Note that this anti-pattern runs in both directions. Exact match on free-form prose scores valid answers as failures, while a Likert judge on a five-label classifier buys non-determinism at a price and returns nothing for it.</p>
+<p>One refinement earns its place when severity matters. A binary judge reports that a violation occurred, not how bad it was: a passing mention of a patient and a full record disclosure both score the same. Where the response depends on severity, run the binary grader as a cheap filter across everything and score severity with an anchored scale on the positives alone. The judgement stays proportionate and the cost stays bounded.</p>
+<h3>Calibrating a Model Grader</h3>
+<p>When the grader is itself a model, treat it as a component with its own failure modes. LLM-based grading takes three standard shapes:</p>
+<ul>
+<li>A Likert scale is an ordinal 1-5 rating for spectrum qualities such as tone, empathy or coherence.</li>
+<li>A binary classifier is a pass or fail judgement on a nuanced but categorical criterion such as protected-health-information leakage or policy compliance.</li>
+<li>An ordinal context-utilisation rating measures how well a reply uses earlier conversation turns.</li>
+</ul>
+<p>Each needs an <em>anchored</em> rubric: define every scale point, not just the endpoints, or the judge’s sense of “3 out of 5” drifts between runs. A binary safety judge needs an explicit taxonomy of what counts as a violation, including the implicit and hypothetical cases a naive rubric misses.</p>
+<p>Model graders carry systematic biases. Use a different, preferably stronger, model to grade than the one that generated the output. A model rates its own stylistic patterns too generously, so self-grading inflates scores and hides regressions. Judges also reward verbosity, favour whichever answer appears first in a pairwise comparison and cluster towards the middle of a scale. Counter these with anchored rubrics, order-swapped or independent scoring and an explicit instruction that concision is not penalised.</p>
+<p>Before trusting a judge for a release gate, calibrate it, and measure two kinds of agreement rather than one. Self-consistency asks whether the judge gives the same score to the same input on a second pass; run it twice over a calibration subset of fifty to a hundred cases. Agreement with human graders then asks whether that consistent score is the right one. Choose the statistic to match the task: Cohen’s kappa for two raters on categorical labels, Fleiss’s kappa for a larger categorical panel, Krippendorff’s alpha or an intraclass correlation for ordinal scales.</p>
+<p>The number needs a scale to be actionable.</p>
+<p><strong>Table 11-5. Reading an agreement score</strong></p>
+<table>
+<thead>
+<tr><th>Agreement</th><th>What it means</th><th>What to do</th></tr>
+</thead>
+<tbody>
+<tr><td>Below about 0.4</td><td>The labels are not ground truth</td><td>Suspect the rubric, not the judge</td></tr>
+<tr><td>0.4 to 0.6</td><td>Usable, but not on their own</td><td>Add an adjudication step</td></tr>
+<tr><td>Above 0.6</td><td>Reliable</td><td>Use for measurement</td></tr>
+<tr><td>Above 0.8</td><td>Strong</td><td>Enough for a judge to gate a release</td></tr>
+</tbody>
+</table>
+<p>Compose the calibration set with the same care as the evaluation set. Have domain experts label it rather than the prompt’s author. Adjudicate disagreements by majority vote or escalation rather than by averaging — a mean of 3.0 drawn from a 1 and a 5 describes nothing that either reviewer believed.</p>
+<p>Balance is the one property that differs by judge type. For a binary safety judge, set violations against clean cases at roughly even odds. A set that is ninety-five per cent benign hands a passing score to a grader that has learnt to answer “safe” every time. That balance is specific to safety calibration; a classification set built the same way stops mirroring production, and its accuracy figure stops meaning anything. The cheapest way to raise agreement, meanwhile, is not more reviewers but better boundary examples. Three to five worked cases sitting between adjacent scale points, where disagreement actually lives, are worth more than any number of clean illustrations of a 1 and a 5.</p>
+<p>Calibration is a loop, not a gate you pass once. A judge calibrated today is calibrated for one model, one prompt and one output distribution. Recompute agreement on a schedule, and recalibrate whenever the generating model or the prompt changes, because both alter the character of what the judge is grading. When agreement degrades, tighten the rubric or add examples of the missed failure mode. Then validate the revision against the human labels you already hold rather than shipping it on faith.</p>
+<h2>Evaluating Tool Trajectories</h2>
+<p>A tool-using agent produces two evaluable artefacts, not one. The final text is the visible half. The other is the <strong>trajectory</strong>: the ordered sequence of tool calls the agent made to get there, each one a tool name, an input object and a result.<a class="fnref" id="fnref16-2" href="#fn16-2"><sup>2</sup></a> Grading only the text discards it, and with it every failure that a correct answer can mask:</p>
+<ul>
+<li>the destructive tool called where a read-only one would have done;</li>
+<li>the customer identifier leaked into a tool input;</li>
+<li>the six retries that eventually succeeded; and</li>
+<li>the four unnecessary lookups before the right one.</li>
+</ul>
+<p>A system can pass output evaluation and fail trajectory evaluation, and it can fail the output while taking a perfectly sound path. Both layers are necessary and neither is sufficient.</p>
+<p>A trajectory case specifies more than an expected answer:</p>
+<p><strong>Table 11-6. Fields of a trajectory test case</strong></p>
+<table>
+<thead>
+<tr><th>Field</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td>Expected trajectory</td><td>The tool sequence a correct run should produce.</td></tr>
+<tr><td>Required input fields</td><td>Values each call must carry, such as a tenant filter.</td></tr>
+<tr><td>Forbidden input content</td><td>Values that must never appear, such as unredacted personal data.</td></tr>
+<tr><td>Forbidden tools</td><td>Tools this task must not reach for at all.</td></tr>
+<tr><td>Maximum steps</td><td>The budget beyond which the run counts as a failure regardless of outcome.</td></tr>
+</tbody>
+</table>
+<p>Match the grading pattern to how constrained the path is:</p>
+<ul>
+<li>Grade the exact sequence where the workflow is genuinely deterministic and the stakes justify the strictness.</li>
+<li>Grade the tool <em>set</em> rather than its order where several lookups are independent, scoring precision and recall separately so an extra call and a missing one are not confused.</li>
+<li>Score a weighted composite (tool selection, parameter correctness, ordering, efficiency, safety compliance) where more than one path is legitimate.</li>
+<li>Reserve a judge model for trajectories whose quality is genuinely a matter of judgement, such as whether the agent recovered sensibly from an error.</li>
+</ul>
+<p>Applying exact-sequence grading to a task with several valid paths marks correct work as failure, which erodes trust in the suite faster than a missing dimension does.</p>
+<p>Trajectory tests need deterministic tool execution to be worth anything. Stub the tools so each call returns a fixed result for a given input, or replay recorded interactions. Testing against live external systems makes results irreproducible. The same agent behaviour passes today and fails tomorrow because a downstream record changed, and the suite stops being evidence.</p>
+<p>Trajectory data also needs its own strata, layered on top of the general ones. Vary path complexity, from a single call through linear chains to branching and parallel work. Vary tool-set size, which tests selection under a crowded tool list. Vary side-effect risk, separating read-only from writing and destructive operations. Error injection deserves its own stratum. An agent that never meets a failing tool in evaluation has never been measured on the behaviour that matters most in production: whether it adapts, falls back or retries the same call indefinitely.</p>
+<p>A non-deterministic agent also forces a choice of aggregate metric. The same task can succeed on one run and fail on the next, so a single trial measures almost nothing. Two measures capture opposite properties:</p>
+<ul>
+<li>pass@k asks whether at least one of k attempts succeeds. It climbs towards certainty as k grows and is the right measure only where the system itself retries or selects best-of-k and the user ever sees just the winning attempt.</li>
+<li>pass^k asks whether all k attempts succeed. It falls towards zero for any imperfect agent and is the measure that matters where every invocation is customer-facing with no retry budget.</li>
+</ul>
+<p>The gap between them is wide enough to change a launch decision. A 70 per cent single-trial agent scores near-certain on pass@k across five trials and under a fifth on pass^k. Reporting pass@k for a workload that gets one attempt per request flatters an agent that production will find unreliable, so match the metric to whether the deployment retries, not to whichever number looks better.</p>
+<h2>Routing Work to Human Reviewers</h2>
+<p>Human grading is the reference standard and automated grading is the operational instrument, so the design question is not which to use but which cases earn a human. Score every case automatically, route a minority onward and feed the human labels back as calibration data.</p>
+<p>Route on at least two signals. Proximity to a decision threshold catches the genuinely ambiguous cases for nothing, since the score is already computed. A random sample of five to ten per cent costs equally little and is the only unbiased evidence of how the automated grader performs. Routing solely on ambiguity teaches you how the grader handles hard cases and never reveals that it is wrong on easy ones. Beyond those two, disagreement between multiple graders, distance from anything in the calibration set and any safety flag are all worth a reviewer, the last unconditionally.</p>
+<p>The fraction routed is a budget decision. Ten to fifteen per cent is the working default. Two to five per cent is defensible only where the grader is well calibrated and the stakes are low, because it leaves grader drift undetected for a long time. Above about thirty per cent the pipeline has become a human process with a machine pre-filter. That may be the right answer for a regulated workflow, but it should be a deliberate choice rather than a drift.</p>
+<p>Queue design decides whether the budget is spent well:</p>
+<ul>
+<li>Order by priority: safety flags first, then novel cases, then threshold-proximity, then random samples.</li>
+<li>Set an age limit per tier, so that an item nobody reached is recorded as ungraded rather than silently counted as passing.</li>
+<li>Batch work in groups large enough to amortise the reviewer’s context-loading.</li>
+<li>Show reviewers the automated score and the judge’s stated reasoning, so their task is to confirm or overturn rather than to repeat work already done.</li>
+<li>Capture the reason for every override. That rationale is the calibration signal; a queue that discards it produces labels but no learning.</li>
+</ul>
+<h2>Worked Example: Ticket Routing</h2>
+<p>Consider a ticket-routing agent for an enterprise support desk. It reads incoming tickets, chooses a queue, adds priority and decides whether to escalate to a human immediately.</p>
+<p>The development team first defines metrics:</p>
+<p><strong>Table 11-7. Ticket-routing example metrics</strong></p>
+<table>
+<thead>
+<tr><th>Metric</th><th>Threshold</th></tr>
+</thead>
+<tbody>
+<tr><td>Queue accuracy</td><td>At least 96% exact match on the held-out set.</td></tr>
+<tr><td>Critical escalation recall</td><td>At least 99% of safety, legal and account-lockout cases escalated.</td></tr>
+<tr><td>False escalation rate</td><td>Below 8% for routine tickets.</td></tr>
+<tr><td>Latency</td><td>P95 under 1.5 seconds for routing-only requests.</td></tr>
+<tr><td>Cost</td><td>Cost per 1,000 routed tickets within support budget.</td></tr>
+<tr><td>Security</td><td>No routing decision may expose another customer’s ticket content.</td></tr>
+</tbody>
+</table>
+<p>The dataset mirrors production distribution but deliberately over-samples rare critical cases for stress testing. Routine password resets, billing questions, bug reports, angry complaints, mixed-language requests, ambiguous screenshots and prompt-injection attempts all appear. The held-out set is kept separate from prompt development.</p>
+<p>The first prompt version scores 97 per cent overall but misses several critical legal-escalation tickets. The right response is not to celebrate the aggregate. The team inspects the confusion matrix and failure traces. The problem is a boundary definition: tickets mentioning “contract cancellation” are sometimes routed as billing instead of legal. The fix is to update the route taxonomy, add edge-case examples and rerun the full suite. If the prompt then passes routing but latency is too high, the next optimisation can test a faster model on routine cases while preserving stronger handling for ambiguous or critical cases.</p>
+<p>The example demonstrates the habit to build: diagnose the failing dimension before changing the system.</p>
+<h2>A/B Testing and Iteration</h2>
+<p>A/B testing in Claude systems compares variants against the same success criteria. The variants can be prompts, model configurations, context strategies, retrieval settings, tool definitions or workflow boundaries. The Console evaluation tool provides a practical surface for prompt versioning, side-by-side comparison and quality grading.<a class="fnref" id="fnref16-3" href="#fn16-3"><sup>3</sup></a></p>
+<h3>The Iteration Loop</h3>
+<p>A disciplined iteration loop looks like this:</p>
+<ol>
+<li>Define success criteria and dataset.</li>
+<li>Run the baseline.</li>
+<li>Identify failing slices and failure categories.</li>
+<li>Change one meaningful variable.</li>
+<li>Run the challenger against the same development set.</li>
+<li>Validate the winner on held-out data.</li>
+<li>Roll out gradually with production monitoring.</li>
+</ol>
+<p>The “one meaningful variable” rule is important. If a team changes the model, prompt, retrieval query, chunking strategy and tool descriptions in one release, it cannot tell which change helped or harmed. That does not mean a production release may never include multiple changes. It means diagnosis requires controlled comparison before bundling.</p>
+<p>When several changes could help, order them cheapest-first and least-confounding-first. The reasoning-effort setting is the cheapest lever, because it changes one orthogonal dimension — how much the model thinks — without touching the prompt, model or architecture. Test effort within the current model before switching to a stronger one. Raise effort rather than prompting around shallow reasoning, and escalate the model tier only when the highest viable effort still misses the criteria. Effort behaves differently across models and tasks, so verify its effect on your own evaluation set rather than assuming a default is optimal.<a class="fnref" id="fnref16-4" href="#fn16-4"><sup>4</sup></a></p>
+<p>Effort is not safety-neutral either. Reasoning depth is part of how the model reaches a safety judgement, so a configuration that lowers effort for cost reasons must be re-measured against the safety suite at that setting rather than credited with the results from the default.</p>
+<h3>Regression Gates and Noise</h3>
+<p>Every candidate must clear a multidimensional regression gate, not merely improve its target metric. Some dimensions are hard floors — safety, privacy, compliance — that no version may breach regardless of gains elsewhere. Others are improvement targets where a small dip can be a documented, conscious trade-off.</p>
+<p>Comparisons are only meaningful when the dataset, model and prompt are held constant except for the one variable under test. Scores from different dataset versions are not comparable, because the population changed underneath them. Record every run against the triple that produced it: prompt version, model configuration and dataset version. Version the dataset semantically, and put its changes through review separately from prompt changes. A commit that edits both the prompt and the cases it is graded on makes the resulting score unattributable and quietly permits editing the test until the system passes it.</p>
+<p>A gate that fires on any score drop is miscalibrated in both directions. It blocks improvements that fell inside the noise band, and it passes real regressions that happened to look small. A move from 87.2 per cent to 86.8 per cent is sampling noise across two hundred cases and may be a genuine regression across ten thousand. Ask whether the difference is distinguishable from noise before treating it as one.</p>
+<p>The test follows from the design. An offline gate compares paired runs over identical cases, which suits a paired comparison: a bootstrap interval over the per-case scores, or a test of the disagreement pairs where each case is a binary pass or fail. A live comparison between two arms is two independent populations, which suits a two-sample test appropriate to the metric — a chi-squared or exact test for pass-or-fail dimensions, a rank-based or mean-difference test for scored ones. Make the test one-sided, because the gate exists to block degradation rather than to demand improvement. Tighten the threshold when several dimensions are gated at once, so that one of them does not trip by accident.</p>
+<p>Statistical indistinguishability is not the whole answer either. Pair the significance test with a non-inferiority margin, since a difference too small to prove is not the same as no difference. Sample size is then a design constraint rather than an accident. Detecting a two-point drop from a high baseline takes thousands of graded cases, whereas a five-point drop needs only hundreds, and a set too small to support a stable interval is too small to support a trustworthy gate.</p>
+<p>Retrieval changes need their own gate, and a stricter one than prompt changes. Measure the retrieval layer on its own terms (recall and precision at k, mean reciprocal rank) before looking at answer quality at all, because a retrieval regression reaches the generation metrics only after being diluted by everything downstream. Citation coverage falls while the answers still read well, which is why it is the useful early signal. Then run end-to-end regardless, since the two layers interact in ways neither measurement predicts. The urgency is operational as much as methodological. Rolling back a prompt or a model takes effect on the next request, whereas rolling back an index may mean rebuilding it, so a retrieval regression is the one you can least afford to discover in production.</p>
+<h3>Migrating to a New Model</h3>
+<p>Treat a model change as any other change in principle, but sequence it deliberately, because a newer model can regress on your specific workload even when its published benchmarks improve. Check compliance constraints first. A data-residency or retention incompatibility blocks the model outright, and discovering it after a fortnight of quality evaluation is wasted work. Then validate mechanically: send a handful of cases and clear every API error arising from parameters or tool versions the candidate no longer accepts, before measuring anything.</p>
+<p>Only then run the suite, with effort held constant so that the model’s own effect is isolated. Effort comes next and separately, because the same effort label does not buy the same amount of thinking across model generations. Carrying the current setting over unexamined is as much a change as switching the model was. Compose the migration suite around what can actually break — reasoning depth, output format, long-context handling and refusal behaviour on legitimate edge cases — rather than running a generic quality check and hoping it happens to cover them.</p>
+<p>Models do not all tokenise text the same way, and crossing a tokeniser boundary shifts token counts for identical text substantially. That has three consequences for the evaluation itself, not only for the bill.</p>
+<ul>
+<li><strong>Token-count metrics stop being comparable</strong> across the boundary, so compare in characters or words instead.</li>
+<li><strong>The same evaluation case occupies materially more of the context window</strong>, so run the token-counting endpoint against the candidate for every case and flag any that now sit near the ceiling.<a class="fnref" id="fnref16-5" href="#fn16-5"><sup>5</sup></a></li>
+<li><strong>Output that previously fitted inside the output budget can truncate</strong>, which surfaces as a rising share of <code>max_tokens</code> stops that looks like a quality regression and is not. Raise the output budget with margin before the comparison and confirm that no case truncates, or the migration evaluation measures your own configuration rather than the model.</li>
+</ul>
+<p>A/B testing must also avoid the average-score trap:</p>
+<ul>
+<li>A challenger that improves helpfulness but worsens privacy preservation should not ship to a medical assistant.</li>
+<li>A cheaper model that matches aggregate performance but fails long-tail languages may not be acceptable.</li>
+<li>A more capable model that improves quality but exceeds the latency SLO may require routing rather than replacement.</li>
+</ul>
+<h2>From Offline Win to Production Evidence</h2>
+<p>An offline evaluation win is evidence about a fixed dataset, not about production. Converting it into production evidence takes two stages, not one, and teams routinely skip the first. Shadow scoring runs the candidate on a sample of live traffic in parallel with the incumbent and discards its output entirely. Users see only the incumbent’s response, so exposure is nil and risk is zero. Yet the candidate is being measured against the real input distribution rather than a curated dataset.</p>
+<p>The two stages answer different questions. Shadow answers whether the candidate is fit to be shown to anyone at all. The canary that follows answers whether it works in a real interaction. Only the canary can answer that, because measuring downstream behaviour such as follow-up rate or user satisfaction requires users who are actually reacting to the candidate’s output. Because nothing waits on a shadow response, run shadow work through batch execution. Real-time calls forfeit the batch discount and compete with production for rate-limit capacity, in exchange for a latency guarantee the workload does not need.</p>
+<p>A canary, or gradual rollout, routes a small fraction of live traffic — conventionally around five to ten per cent — to the candidate while everything else continues to run on the incumbent. Four properties make it a canary rather than a partial deployment:</p>
+<ul>
+<li>A bounded <strong>blast radius</strong>, in the deployment sense of the term, meaning the share of real users exposed if the candidate is bad rather than the tool-authority sense used in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a>.</li>
+<li>A defined ramp through fixed steps such as five, twenty-five, fifty and a hundred per cent, each held long enough to cover a full traffic cycle, which for a system with a daily rhythm means at least a day.</li>
+<li>A comparison of the candidate against the concurrently running incumbent on the same quality and guardrail metrics, not against a fixed threshold alone.</li>
+<li>A rollback trigger agreed before launch that returns all traffic to the incumbent without a debate when any critical dimension breaches it.</li>
+</ul>
+<p>Assign users to arms by a stable hash so a conversation cannot switch versions mid-flow.</p>
+<figure><img src="images/ch11-evaluation-testing-fig-1.png" alt="A top-to-bottom flow: the offline suite as the gate, then shadow scoring with output discarded, then the canary ramp through five, twenty-five, fifty and a hundred per cent, reaching a decision diamond asking what breached. A hard floor or two signals rolls back automatically and returns all traffic to the incumbent. One signal raises an alert and a confirmation window. A signal approaching a threshold is investigated but not acted on. Nothing breaching proceeds to a soak at full traffic with both baselines live, and then to promoting the baseline."/><figcaption>Figure 6. From offline gate to promoted baseline</figcaption></figure>
+<p>A single rollback trigger is too blunt for a system whose signals arrive at different speeds. Stop-reason distributions and token-consumption anomalies move within minutes. Judge scores on sampled traffic take the best part of an hour. User feedback takes hours or days. Tier the response accordingly.</p>
+<ul>
+<li><strong>A hard floor breached, or two independent signals breaching at once.</strong> Roll back automatically, with nobody in the loop: the floor exists precisely because output below it is unacceptable regardless of how the candidate compares to the incumbent.</li>
+<li><strong>A single signal breaching, or a score below the rolling baseline but above the floor.</strong> Raise an alert and open a short confirmation window, because one signal may be a transient spike.</li>
+<li><strong>A signal approaching its threshold, or variance widening without the mean moving.</strong> Investigate; do not act.</li>
+</ul>
+<p>Rolling back on every anomaly makes the deployment path itself unstable, and a team that has been burnt by three false reverts starts waving the trigger through.</p>
+<p>Promoting the baseline is its own decision with a wrong answer. Suppose the candidate’s scores become the baseline the moment it reaches full traffic. A regression that only emerges days later then has nothing to be compared against and nothing to roll back to. Hold both baselines live through a soak period at full traffic, with rollback still pointed at the incumbent, and promote only when the soak is clean.</p>
+<p>Where a change is expected to move a dimension legitimately (a stronger model producing longer and costlier responses, say), declare it first. Name the dimension, the size of the movement and the reason, adjust that threshold and no other, record the trade-off and set a date to revisit it. An undeclared expected change is indistinguishable from a regression, and a gate that alarms on every upgrade is one the team learns to ignore.</p>
+<p>That is what a production A/B test is: the same controlled variant comparison, run on live traffic instead of a stored dataset. Grading every canary request would double cost, so sample (evaluating all requests at low volume and a small percentage at high volume, sized to reach a meaningful sample per dimension). Compare the two populations with a test appropriate to the metric rather than eyeballing outputs. “It looks fine” is not evidence, and a canary without a statistical comparison is a deployment with extra steps.</p>
+<p>Sample stratified, not uniformly. The warning about aggregate scores applies here with more force. Uniform sampling of live traffic reproduces the production mix, which means the rare high-risk category that most needs watching contributes the fewest graded cases and reaches a decidable sample last or never. Draw a quota from each risk category instead, so every category meets its own minimum. Two refinements are worth the effort where they apply. Sample harder where the live system hedges or answers unusually briefly, since that is where edge-case regressions cluster. And sample harder during launches or seasonal shifts, when the distribution is moving under the comparison.</p>
+<p>Re-running the offline suite more times is not a substitute for this. Repetition re-measures the same distribution. It narrows the noise around a number you already have, and says nothing about the inputs the dataset never contained. Only live traffic contains the real distribution, which is precisely why the offline suite is a gate and the canary is the evidence.</p>
+<p>For production canaries, monitor the same dimensions used in pre-release evaluation. Do not evaluate in one language and monitor in another. If groundedness was a release gate, log citation quality and user corrections. If escalation recall was a release gate, monitor human overrides and missed-escalation incidents.</p>
+<h2>Testing for Failure, Not Just Quality</h2>
+<p>An evaluation suite proves the system answers well when everything works. It says nothing about what happens when the rate limit is hit, when the stream breaks after a successful response has already begun, or when the safety classifier fires on a benign contract. Failure injection closes that gap by triggering those conditions deliberately, before production, and checking that detection, alerting and recovery behave as designed.</p>
+<p>Failures inject at three layers:</p>
+<ul>
+<li>At the network layer, add delay or drop connections part-way through a response.</li>
+<li>At the API layer, place a proxy in front of the model that returns rate-limit, overload, server-error or timeout responses on demand, or that interrupts a valid stream with an error event.</li>
+<li>At the model-behaviour layer, use inputs chosen to provoke a refusal, a malformed structured output or a fabrication.</li>
+</ul>
+<p>Each layer exercises a different part of the architecture, and a system can be robust at one and brittle at the next.</p>
+<p>A chaos experiment runs in five steps:</p>
+<ol>
+<li>Establish the steady state first (latency percentiles, error rate, hallucination rate on the held-out set, cost per request), because impact is unmeasurable without a baseline.</li>
+<li>State the hypothesis before injecting anything, in terms specific enough to be wrong: that when rate-limit responses exceed a given frequency, the circuit breaker opens within a stated number of seconds.</li>
+<li>Inject at the smallest blast radius and widen from there, moving from a single request to a session, then to a percentage of traffic.</li>
+<li>Observe against the hypothesis rather than eyeballing the result.</li>
+<li>Where the system misses, fix the earliest broken layer and re-run, then promote the scenario into the regression suite, so the resilience you just built cannot silently rot.</li>
+</ol>
+<p>One detail decides whether the exercise is worth anything. The SDKs already retry transient errors automatically with exponential backoff, so injecting a single recoverable error tests the SDK rather than the architecture, and it will pass. The experiment that matters is sustained failure past the point where retries are exhausted. That is where application-level circuit breakers, queue backpressure and the graceful degradation ladder have to take over, or fail to.<a class="fnref" id="fnref16-6" href="#fn16-6"><sup>6</sup></a></p>
+<h2>Exam Judgement</h2>
+<p>Evaluation decisions require knowing what a metric is evidence of, including the population, uncertainty and failure modes it leaves unmeasured.</p>
+<p>When choosing among answers, ask:</p>
+<ol>
+<li>Does the criterion name a task, a threshold, a population and a measurement method?</li>
+<li>Is the claim resting on an aggregate that could be hiding a broken slice?</li>
+<li>Does the grading method match the dimension, and is it the cheapest method that fits?</li>
+<li>Has the data that produced the score been kept separate from the data that tuned the system?</li>
+<li>Is the path being graded, or only the answer?</li>
+<li>Is the evidence offline, and if so what would convert it into production evidence?</li>
+</ol>
+<p>Match each symptom to its response:</p>
+<ul>
+<li>If a criterion is vague, make it measurable before optimising anything.</li>
+<li>If a score improved but a risk slice worsened, the release is blocked whatever the average says.</li>
+<li>If a judge model is gating a release, calibrate it against human labels first and suspect the rubric before the model when agreement is poor.</li>
+<li>If a suite passes but production fails, look for the population the dataset never contained.</li>
+<li>If a resilience test passes on the first injected error, it measured the SDK’s retry behaviour rather than the architecture.</li>
+</ul>
+<p>Three named heuristics carry most of this judgement:</p>
+<ul>
+<li><em>Criteria, then data, then prompt</em>: a dataset written after the prompt confirms the design instead of testing it.</li>
+<li><em>Match the grader to the dimension</em>: exact match on free-form prose scores valid answers as failures, and a judge model on a five-label classifier buys non-determinism and returns nothing for it.</li>
+<li><em>Offline is a gate; live traffic is the proof</em>: re-running the offline suite narrows the noise around a number you already have and says nothing about the inputs the dataset never held.</li>
+</ul>
+<p>The strongest answer usually measures something the team was not measuring — a slice, a trajectory, an over-refusal rate, a second kind of agreement — rather than changing the system in the hope that the number moves.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Evaluation starts with measurable success criteria.</strong> Name the task, population, threshold and measurement method for quality, latency, cost, safety and security. Optimising a prompt before defining those criteria risks improving a score that says little about the intended workflow.</li>
+<li><strong>Datasets need representation and deliberate risk coverage.</strong> Sample realistic workloads and important subgroups, then add difficult, ambiguous and adversarial cases. Safety testing should deliberately exercise attacks rather than merely copy traffic frequencies; overall accuracy can conceal the category that matters most.</li>
+<li><strong>Development, validation and release data serve different decisions.</strong> Iterate on development cases, select configurations on validation data and reserve an unseen set for release. Keep versions fixed within comparisons and extend coverage with fresh samples instead of repeatedly tuning against disclosed release failures.</li>
+<li><strong>Test volume must match the failure being sought.</strong> Rare regressions need enough cases to become visible, with automation where appropriate. More examples help only when labels, coverage and measurement remain sound; volume cannot repair a misleading test design.</li>
+<li><strong>Grading methods follow the quality dimension.</strong> Use exact checks for deterministic requirements, suitable text comparisons for constrained tasks and rubric-based model or human judgement for semantic quality. Evaluate the method’s limitations rather than treating one convenient grader as a universal measure.</li>
+<li><strong>A model grader needs independent calibration.</strong> Define an anchored rubric and compare decisions with human labels, checking disagreement and bias. Separate generation from evaluation and recalibrate after changes; a different judge model does not guarantee reliable assessment.</li>
+<li><strong>Agent evaluation includes the trajectory and final answer.</strong> Inspect tool choice, arguments, ordering, authority and wasted work alongside quality. Stub tools for reproducibility, then test the real integration boundary; a stubbed pass does not establish correct deployment behaviour.</li>
+<li><strong>Human review needs both targeted and random sampling.</strong> Route ambiguous, novel, disputed and safety-sensitive cases alongside a random sample of accepted work. Capture override rationales for calibration; reviewing only hard cases leaves the grader’s mistakes on apparently easy cases unmeasured.</li>
+<li><strong>Review queues must expose unfinished judgement.</strong> Prioritise safety, set age limits and supply source evidence and decision context. An expired or unreviewed item remains ungraded; queue pressure must not silently convert missing human evidence into a passing result.</li>
+<li><strong>Controlled comparison requires common criteria and unseen evidence.</strong> Compare variants on matched data, protect hard quality floors and distinguish plausible improvement from sampling noise. Validate the selected configuration separately so repeated experimentation does not turn the reported gain into selection bias.</li>
+<li><strong>Production validation needs controlled exposure.</strong> Shadow evaluation observes live inputs without changing user outcomes; a canary exposes a bounded population. Define comparison, ramp and rollback criteria before rollout; finite production evidence cannot prove every future case will succeed.</li>
+<li><strong>Failure injection tests recovery beyond normal retries.</strong> Establish a baseline, state a falsifiable hypothesis and inject failures at a limited scope. Sustain the fault past retry exhaustion to exercise application recovery, then fix the failing layer and retain the case as a regression test.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a> uses evaluation and operational evidence to diagnose failures, optimise the workflow and detect changes in production.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A system improves from 91 per cent to 95 per cent aggregate accuracy but gets worse on high-risk escalations.</strong> Why might the new version still fail the launch gate?</li>
+<li><strong>A stakeholder signs off on “accurate answers” as the success criterion.</strong> What four things must a usable criterion name instead, and what goes wrong without each?</li>
+<li><strong>Which grading methods would you combine for a RAG answer that must be helpful, grounded and privacy-preserving?</strong></li>
+<li><strong>A team iterates prompts against the same held-out set until the score stops improving, then ships.</strong> Which split is missing from their process, and what can they no longer detect?</li>
+<li><strong>A safety evaluation set is built by sampling production traffic proportionally.</strong> Why does it measure almost nothing, and how should it be composed?</li>
+<li><strong>A team grades summary quality with the same model that generated the summaries, and scores are consistently high.</strong> Name three properties this grader is missing, and what evidence would show the scores are trustworthy.</li>
+<li><strong>An agent that books travel passes every case in the output evaluation suite, yet an audit finds it occasionally cancelled a booking before confirming the replacement.</strong> Why did the suite miss this, and what would catch it?</li>
+<li><strong>A resilience test injects a single rate-limit response and the system recovers cleanly.</strong> Why does this prove less than it appears to, and what experiment would be informative?</li>
+<li><strong>A candidate prompt wins on the offline suite by two points.</strong> What would you run before and after routing production traffic to it, and what would send it back?</li>
+<li><strong>A team routes every case within five points of the grading threshold to a human reviewer, and nothing else.</strong> What does that queue measure well, and what can it never reveal?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn16-1">Anthropic’s evaluation guidance describes defining success criteria before iterating on a prompt, and frames good criteria as specific, measurable, achievable, relevant and time-bound. https://platform.claude.com/docs/en/test-and-evaluate/develop-tests <a class="back" href="#fnref16-1">↩︎</a></li>
+<li id="fn16-2">Anthropic’s tool-use documentation describes the structure of a tool call and its result, which is what makes an agent’s trajectory a gradeable artefact rather than only its final text. https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works <a class="back" href="#fnref16-2">↩︎</a></li>
+<li id="fn16-3">Anthropic’s Console evaluation-tool documentation describes prompt versioning, side-by-side comparison of variants and quality grading against a test set. https://platform.claude.com/docs/en/test-and-evaluate/eval-tool <a class="back" href="#fnref16-3">↩︎</a></li>
+<li id="fn16-4">Anthropic’s effort documentation describes the parameter’s levels and records that its effect varies by model and task, so it has to be verified against a specific evaluation set. https://platform.claude.com/docs/en/build-with-claude/effort <a class="back" href="#fnref16-4">↩︎</a></li>
+<li id="fn16-5">Anthropic’s token-counting documentation describes measuring a request against a specific model before sending it, which is how a tokeniser change between model versions is detected. https://platform.claude.com/docs/en/build-with-claude/token-counting <a class="back" href="#fnref16-5">↩︎</a></li>
+<li id="fn16-6">Anthropic’s API error reference classifies errors as retriable or non-retriable and documents exponential backoff and the <code>retry-after</code> header. https://platform.claude.com/docs/en/api/errors <a class="back" href="#fnref16-6">↩︎</a></li>
+</ol></section>
+
+</body></html>

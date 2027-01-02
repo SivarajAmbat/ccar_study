@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 6. Context Management and Reliability</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 6. Context Management and Reliability</h1>
+<figure><img src="images/ch06-chapter-illustration.png" alt=""/></figure>
+<p>This is the smallest domain by weighting, at around 15 per cent, and the easiest to under-prepare, because its concepts are not confined to it. They surface wherever the other four domains meet production. Examples include where verified case facts belong, such as customer IDs, order IDs, amounts and policy thresholds; why <code>/compact</code> cannot help an unattended CI run; and whether subagents preserve findings or lose them.</p>
+<p>This chapter covers the context window as working memory and the techniques that keep critical information available as a conversation grows. It then covers the reliability patterns that keep a system trustworthy when it grows, fails and resumes: structured error propagation, the three-layer model and escalation judgement. The recurring theme is that reliability comes from proactive structural design and deterministic mechanisms, not from after-the-fact cleanup or a model’s sense of certainty.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Explain why context management is architecturally required, given the stateless API</li>
+<li>Apply the lost-in-the-middle effect and the case facts block to where critical data lives</li>
+<li>Trim tool results proactively at the hook layer and judge when summarisation is safe</li>
+<li>Persist findings and progress with scratchpad and manifest files, and apply prompt caching</li>
+<li>Propagate structured errors, preserve partial results and choose recovery by failure category and replay safety</li>
+<li>Apply the three-layer reliability model and distinguish unvalidated confidence from calibrated review signals</li>
+</ul>
+<h2>The Context Window as Working Memory</h2>
+<p>The context window is working memory, like a desk. Everything on it is immediately accessible, but it is fixed in size, and when it fills, things fall off the edge and effectively cease to exist.</p>
+<p>Everything counts towards the limit: the system prompt, every user and assistant message, every tool call and its parameters, every tool result, and extended-thinking content while it is generated. Thinking blocks are stripped automatically on later turns, so they do not permanently occupy the window. There is one exception worth knowing: during an in-flight tool-use cycle, the thinking block must be returned intact alongside the pending tool result, which is the one case an application may not drop it.<a class="fnref" id="fnref10-1" href="#fn10-1"><sup>1</sup></a></p>
+<p>The API is stateless (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>), so the full conversation is resent on every call. Context management is therefore not a luxury but a structural necessity. Without it, an agent loses information as the conversation grows, and pays, in tokens and attention, for everything it carries.</p>
+<p>Models do not attend uniformly across the window. They pay most attention to the <strong>beginning</strong> and the <strong>end</strong>, and least to the <strong>middle</strong>. That is the attention U-curve, and the middle is a blind spot. The recency half of that curve is exploitable: placing the actual question at the end, after long supporting material, can lift answer quality by up to 30 per cent.</p>
+<p>The U-curve is not the only degradation. As the total token count climbs, recall and accuracy decline gradually across the whole window. This effect is called <strong>context rot</strong>, and it is a gradient rather than a cliff.</p>
+<figure><img src="images/ch06-context-management-reliability-fig-1.png" alt="A line chart with position in the context window on the horizontal axis, running from beginning through early-middle, middle and late-middle to end, and model attention on the vertical axis from 0 to 100. The line starts high at the beginning, falls to a low trough at the middle and rises again to a high point at the end, forming a U shape: attention is greatest at the beginning and end and least in the middle. Table 6-1 maps these zones to what belongs in each, case facts at the high-attention beginning, trimmed detail in the low-attention middle and the recap and current question at the high-attention end."/><figcaption>Figure 4. The attention U-curve across the context window</figcaption></figure>
+<p>Curating what occupies the space therefore matters as much as how much space there is. A forgetting problem is never solved by capacity alone.</p>
+<p>At the time of writing, the largest Opus and Sonnet models have context windows around 1 million tokens, while smaller models such as Haiku have windows around 200,000 tokens.<a class="fnref" id="fnref10-2" href="#fn10-2"><sup>2</sup></a> Some models also receive an explicit token-budget signal during long sessions, so they can pace their work against the remaining context instead of stopping early or continuing blindly. This is what the chapter means by context-aware model behaviour. At the time of writing, the current Sonnet and Haiku models expose this signal whereas the Opus models do not, relying on adaptive thinking instead. A design that leans on token-budget pacing must therefore confirm the chosen model supports it. A pipeline can also check fit deterministically before a call: the token-counting endpoint returns an input-token estimate without sending the request.<a class="fnref" id="fnref10-3" href="#fn10-3"><sup>3</sup></a></p>
+<p><strong>Table 6-1. Placing information by attention zone</strong></p>
+<table>
+<thead>
+<tr><th>Position</th><th>What to place</th><th>Why</th></tr>
+</thead>
+<tbody>
+<tr><td>Beginning (high attention)</td><td>Case facts: customer ID, order ID, amounts, policy thresholds</td><td>Highest-attention zone</td></tr>
+<tr><td>Middle (low attention)</td><td>Trimmed tool results, historical detail, supporting context</td><td>Low-attention valley</td></tr>
+<tr><td>End (high attention)</td><td>Critical recap, latest message, the current question</td><td>Recency effect</td></tr>
+</tbody>
+</table>
+<p>The core context failure modes look similar in a scenario, but they call for different design responses.</p>
+<p><strong>Table 6-2. Context degradation and the correct response</strong></p>
+<table>
+<thead>
+<tr><th>Problem</th><th>What it means</th><th>Wrong fix</th><th>Correct design response</th></tr>
+</thead>
+<tbody>
+<tr><td>Lost in the middle</td><td>Early facts drift into the low-attention valley</td><td>Buy a larger window and hope</td><td>Place critical facts at the top and recap them at the end</td></tr>
+<tr><td>Context rot</td><td>Recall degrades as total tokens rise</td><td>Treat the limit as a cliff</td><td>Curate, trim and retrieve only what matters</td></tr>
+<tr><td>Finite capacity</td><td>Everything in the conversation consumes space</td><td>Carry all history forever</td><td>Persist state outside the window and rehydrate selectively</td></tr>
+<tr><td>Poor pacing</td><td>The model cannot plan long work against unknown remaining space</td><td>Stop early or run blind</td><td>Use models and orchestration patterns that expose or track token budget</td></tr>
+</tbody>
+</table>
+<p>The danger is dynamic. As turns accumulate, each new turn pushes older content towards the middle. A customer ID or policy threshold captured in an early tool result can effectively disappear while remaining technically present.</p>
+<p>To stop an agent “forgetting” critical facts mid-conversation, the answer is structured placement, plus a <strong>case facts block</strong>. This is a compact, structured notepad of the critical extracted data, kept at the top of the context in the highest-attention zone. It is the single most effective structural tool for keeping key facts available however long the conversation runs, and the answer is never “a bigger context window”.</p>
+<p>This is an architectural pattern, not a named Claude product feature with one required syntax. The name in this chapter means a deliberately maintained block of verified facts kept where the model is most likely to use it.</p>
+<p><strong>Table 6-3. Case facts block rules</strong></p>
+<table>
+<thead>
+<tr><th>Rule</th><th>Meaning</th><th>Anti-pattern</th></tr>
+</thead>
+<tbody>
+<tr><td>Top placement</td><td>Keep the block in the highest-attention zone</td><td>Burying facts in an old tool result</td></tr>
+<tr><td>Always fresh</td><td>Update in place as facts change</td><td>Appending newer values beneath stale ones</td></tr>
+<tr><td>Verified</td><td>Include confirmed tool data only</td><td>Letting the model infer or guess a field</td></tr>
+<tr><td>Compact</td><td>Keep it to the load-bearing facts</td><td>Turning the block into a transcript summary</td></tr>
+</tbody>
+</table>
+<p>In practice it is a small structured block, a few key-value fields, placed at the top of the system context and rewritten in place as facts are confirmed:</p>
+<figure class="code"><pre><span></span><span class="linenos">1 </span>CASE FACTS (verified)
+<span class="linenos">2 </span>  customer_id:   C-88431
+<span class="linenos">3 </span>  order_id:      #12345
+<span class="linenos">4 </span>  order_total:   $149.00
+<span class="linenos">5 </span>  order_status:  delivered 3 days late
+<span class="linenos">6 </span>  refund_window: 30 days (order within window)
+</pre></figure>
+<p>Every field here is confirmed tool data. The block stays at the top, is updated in place rather than appended to and stays small. The format is not fixed; a compact block of plain text, Markdown or a small JSON object in the system prompt all work. The discipline matters more than the syntax.</p>
+<h2>Trimming, Summarisation and Persistence</h2>
+<h3>Trimming Tool Results</h3>
+<p>Tool results are the silent context eater. Each call appends its output, and it accumulates fast. A database query might return twenty rows when the agent needs one field of one row, and without intervention all twenty sit in context for the rest of the session.</p>
+<p>The fix is to trim at the <strong><code>PostToolUse</code> hook layer</strong>, before the data enters the conversation. The tool returns its full output, the hook extracts only the relevant fields via <code>updatedToolOutput</code>, and the trimmed result enters context.<a class="fnref" id="fnref10-4" href="#fn10-4"><sup>4</sup></a></p>
+<div class="note warning">
+<p>The anti-pattern is reactive cleanup, letting context bloat and then trying to compress it, by which point the data has already cost attention and tokens. Proactive trimming at the hook layer means the bloat never enters in the first place. The same <code>PostToolUse</code> hook can strip secrets before they reach context (a secret in the conversation persists for the rest of the session), and can normalise inconsistent formats from multiple MCP servers (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a>). This is the context face of the hook from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>: deterministic shaping of tool output before the model sees it.</p>
+</div>
+<p>Trimming at the hook layer is the Claude Code mechanism; the Claude API offers an equivalent of its own. <strong>Context editing</strong>, which is marked beta at the time of writing, clears whole tool results server-side once the conversation crosses a token threshold. It keeps the most recent few, by default the three latest tool-use cycles, and replaces the rest with a placeholder so the model knows content was removed. It can clear old extended-thinking blocks the same way.<a class="fnref" id="fnref10-5" href="#fn10-5"><sup>5</sup></a></p>
+<p><strong>Table 6-4. Hook trimming versus context editing</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Layer</th><th>Timing</th><th>Granularity</th><th>Why it beats reactive cleanup</th></tr>
+</thead>
+<tbody>
+<tr><td><code>PostToolUse</code> trimming</td><td>Claude Code hook</td><td>Before the result enters context</td><td>Fields within one tool result</td><td>The bloated output never reaches the model</td></tr>
+<tr><td>Context editing</td><td>Claude API</td><td>After older tool results have accumulated past a threshold</td><td>Whole tool results or thinking blocks</td><td>Old bulk is removed before it crowds future turns</td></tr>
+</tbody>
+</table>
+<p>The distinction is granularity. A <code>PostToolUse</code> hook filters fields <em>within</em> an individual result before it ever enters context, while context editing removes entire older results <em>after</em> they have accumulated. Both are proactive, and both beat reactive cleanup.</p>
+<h3>Summarisation and Compaction</h3>
+<p>Progressive summarisation compresses history to reclaim space, and it is safe for some work and dangerous for the rest. It helps in exploratory sessions where exact numbers are not critical. It fails where precision matters, because summaries lose specifics. A lazy summary, “customer reported issues requesting a refund”, drops the order number, product, exact amount and specific problem. The precise alternative, “Order #12345, Wireless Earphones, $149, delivered 3 days late”, preserves them.</p>
+<p>The things summarisation tends to lose are exactly the load-bearing ones: customer and order IDs, dollar amounts, dates, policy thresholds, error codes and file paths. The framing that matters is this: progressive summarisation that loses numerical values, specific dates or policy-critical thresholds is a <strong>reliability failure, not an efficiency improvement</strong>.</p>
+<p>The <code>/compact</code> command applies progressive summarisation, typed manually with optional focus, so it carries the same risk. The typed command cannot be invoked in non-interactive CI/CD. But <strong>auto-compaction</strong> still fires whenever any session, interactive or headless, approaches the context limit, as noted in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>.<a class="fnref" id="fnref10-6" href="#fn10-6"><sup>6</sup></a></p>
+<p>That is the trap: in CI/CD the summarisation happens unattended, with no operator to catch a dropped identifier. Worse, a headless run is not even guaranteed compaction. When a conversation exceeds the context window, a non-interactive session can abort outright rather than fall back to manual approval, and compaction can itself fail on a conversation too long for the summarising model.<a class="fnref" id="fnref10-7" href="#fn10-7"><sup>7</sup></a> This is precisely why a pipeline must persist critical facts deterministically rather than rely on compaction to preserve them.</p>
+<p>API consumers have the same capability under their own control: <strong>server-side compaction</strong>, which is beta at the time of writing. It does three things:</p>
+<ul>
+<li>It summarises older history automatically once input tokens cross a configurable trigger.</li>
+<li>It can pause, returning a distinct <code>compaction</code> stop reason that the agentic loop must handle alongside <code>tool_use</code> and <code>end_turn</code>, so the application reinserts critical messages before continuing.</li>
+<li>It accepts custom instructions to steer what the summary preserves.<a class="fnref" id="fnref10-8" href="#fn10-8"><sup>8</sup></a></li>
+</ul>
+<p>It is the programmatic counterpart to <code>/compact</code>, and it carries the same precision risk unless those instructions explicitly protect identifiers, dates and amounts.</p>
+<p>Three operational specifics matter:</p>
+<ul>
+<li>The trigger is configurable with a floor, and setting it very low forces rapid, lossy re-summarisation.</li>
+<li>The summary is produced by the <em>same model</em> as the request and billed as a separate iteration, so there is no cheap-model option.</li>
+<li>When tools are defined, the custom instructions should also forbid tool calls during the summary. The model may otherwise call a tool instead of writing the summary, yielding an empty compaction block.</li>
+</ul>
+<p>The case facts block mitigates the risk in every case. Keep the critical identifiers in a structured block at the top, and summarising the surrounding conversation becomes far less dangerous.</p>
+<p><strong>Table 6-5. Summarisation and compaction choices</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>Who controls it</th><th>Safe when</th><th>Danger when</th><th>Design risk</th></tr>
+</thead>
+<tbody>
+<tr><td>Progressive summarisation</td><td>User or application</td><td>Exact values are not load-bearing</td><td>IDs, dates, amounts or thresholds matter</td><td>Calling lost precision an efficiency gain</td></tr>
+<tr><td>Typed <code>/compact</code></td><td>Interactive Claude Code user</td><td>A human can supply focus and inspect the result</td><td>Non-interactive work needs deterministic state</td><td>Treating it as a CI/CD control</td></tr>
+<tr><td>Auto-compaction</td><td>Claude Code session behaviour</td><td>Critical facts also live outside the transcript</td><td>It fires unattended near the context limit</td><td>Assuming CI/CD avoids compaction because no one can type <code>/compact</code></td></tr>
+<tr><td>Server-side compaction</td><td>API application</td><td>The app can pause, reinsert critical messages and steer the summary</td><td>Instructions omit load-bearing facts</td><td>Assuming programmatic compaction removes precision risk</td></tr>
+</tbody>
+</table>
+<h3>Persisting Outside the Window</h3>
+<p>Some information should live on disk rather than in the window, and Claude Code supports two file-based patterns worth distinguishing.</p>
+<p>A <strong>scratchpad file</strong> (markdown or JSON, conventionally under <code>.claude/</code>) is where the agent writes key findings as it explores: decisions and their rationale, a map of file locations, discovered patterns and dependencies. When the window fills, the agent can re-read the scratchpad instead of re-exploring.</p>
+<p>A <strong>manifest file</strong> (typically <code>.claude/manifest.json</code>) records progress and state: what has been explored, what tasks are done and what remains. It is like a git commit for the session, so a crash resumes from the last checkpoint.</p>
+<div class="note key">
+<p>The crucial, tested caveat is that scratchpad and manifest files are <strong>not automatic</strong>; Claude Code does not create them. You must instruct it, in the prompt, in <code>CLAUDE.md</code> so it loads every session or in the CI/CD system prompt, and store them at a predictable location. A scratchpad should be a curated summary, not a dump of raw file contents.</p>
+</div>
+<p><strong>Table 6-6. Persistence patterns outside the context window</strong></p>
+<table>
+<thead>
+<tr><th>Pattern</th><th>Records</th><th>Survives what</th><th>Who creates it</th><th>Common mistake</th></tr>
+</thead>
+<tbody>
+<tr><td>Scratchpad file</td><td>Findings, decisions, rationale, file map</td><td>Context growth within a session</td><td>User instruction or project convention</td><td>Dumping raw files instead of curated findings</td></tr>
+<tr><td>Manifest file</td><td>Progress, completed tasks, remaining work</td><td>Crash or session restart</td><td>User instruction or project convention</td><td>Confusing state recovery with context recovery</td></tr>
+<tr><td>Auto memory</td><td>Reusable remembered project facts</td><td>Future Claude Code sessions</td><td>Claude Code built-in behaviour</td><td>Assuming it replaces explicit task state</td></tr>
+<tr><td>Checkpoints and resumption</td><td>Automatic pre-change snapshots, restored with <code>/rewind</code>, plus <code>--continue</code> and <code>--resume</code></td><td>Interrupted Claude Code sessions</td><td>Claude Code built-in behaviour</td><td>Treating them as a designed manifest</td></tr>
+<tr><td>API memory tool</td><td>Small file store read and updated by the model</td><td>Compaction and new API tasks</td><td>Application tool design</td><td>Leaving all durable state in conversation history</td></tr>
+</tbody>
+</table>
+<p>On the API, the memory tool is the durable counterpart to compaction. Its files live outside the conversation entirely, so they survive both context editing and compaction, and an agent can write load-bearing facts to memory <em>before</em> older turns are summarised. It is the API-side analogue of keeping a case facts block outside the transcript: deliberate persistence ahead of the automatic mechanism. It answers the question “how do I keep state across context resets in a long-running API agent?”.<a class="fnref" id="fnref10-9" href="#fn10-9"><sup>9</sup></a></p>
+<h3>Just-in-Time Retrieval</h3>
+<p>The same principle, keep material out of the window and pull in only what a task needs, extends to retrieval-augmented generation (RAG) over a large external corpus. Rather than loading whole documents, retrieve only the relevant chunks.</p>
+<p>Three retrieval improvements make that reliable:</p>
+<ul>
+<li><strong>Hybrid search</strong> combines semantic embeddings with lexical keyword matching (BM25), so exact terms and meaning both count.</li>
+<li><strong>Contextual retrieval</strong> prepends a short, chunk-specific explanatory context to each chunk before indexing, generated by passing the whole document together with that chunk to a cheap model, so the chunk’s meaning survives being detached from its source.</li>
+<li><strong>Reranking</strong> reorders the retrieved candidates by relevance before they enter the window, so the strongest passages land in the high-attention zones.</li>
+</ul>
+<p>Stacked, these reduce the rate at which the right passage is missed. In Anthropic’s published evaluation, contextual embeddings alone cut retrieval failures by about 35 per cent, adding BM25 by about 49 per cent and adding reranking by about 67 per cent. The result keeps the window populated with relevant context rather than padded with whole documents.<a class="fnref" id="fnref10-10" href="#fn10-10"><sup>10</sup></a></p>
+<p>Just-in-time retrieval has a structural sibling that is itself a context-management technique: <strong>delegating the verbose work to a subagent</strong> (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>). The subagent spends its own fresh context on the file reads and exploration and returns only a condensed finding to the coordinator, so the raw material never touches the coordinator’s window. Condensation ratios of ten- to twentyfold are reported, with single worked examples of over ninety per cent context saving. The judgement it teaches is the durable one: for a research-heavy step, delegate the exploration and keep only the summary, rather than reading everything into one window and compressing after the fact.<a class="fnref" id="fnref10-11" href="#fn10-11"><sup>11</sup></a></p>
+<h3>Prompt Caching</h3>
+<p>Retrieval decides what context is worth bringing in. Prompt caching solves a different problem: when the same stable context must be sent repeatedly, it reduces the cost of re-processing it.</p>
+<p><strong>Prompt caching</strong> reduces the cost of re-processing stable content, such as system prompts, few-shot examples and large documents, that appears at the start of repeated requests. It is an economics tool, not a context-reduction tool: the cached tokens still exist, but repeated reads become cheaper.</p>
+<p>It is also a reliability lever, not only a cost one. On current models, cache reads do not count towards the input-tokens-per-minute rate limit, so a stable cached prefix multiplies effective throughput without any limit increase. The correct first response to rate-limit pressure is therefore a higher cache-hit rate, not a request for a bigger tier. That is the same “never just widen the resource” instinct the domain rewards elsewhere.<a class="fnref" id="fnref10-12" href="#fn10-12"><sup>12</sup></a></p>
+<p>The rates below describe common pricing; the selected model and route determine the actual bill. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-models-prompting-context">Chapter 9</a> works through break-even and repeated misses.<a class="fnref" id="fnref10-13" href="#fn10-13"><sup>13</sup></a></p>
+<p><strong>Table 6-7. Prompt caching economics</strong></p>
+<table>
+<thead>
+<tr><th>Cache event</th><th>Cost shape</th><th>Design implication</th></tr>
+</thead>
+<tbody>
+<tr><td>5-minute write</td><td>1.25x base input price</td><td>Worth paying only if the prefix will be read again soon</td></tr>
+<tr><td>1-hour write</td><td>2x base input price</td><td>Useful for longer reuse, but the write premium is higher</td></tr>
+<tr><td>Cache read</td><td>Commonly 0.1x base input price; verify the model rate</td><td>Savings must recover the write premium across actual hits</td></tr>
+<tr><td>Single or few turns</td><td>Write premium may exceed savings</td><td>Do not cache merely because caching exists</td></tr>
+<tr><td>Repeated document or batch work</td><td>Stable prefix is read many times</td><td>Caching can materially reduce cost</td></tr>
+</tbody>
+</table>
+<p>The cached content must sit at the <em>beginning</em> of the message sequence, which follows a strict prefix order: <code>tools</code>, then <code>system</code>, then <code>messages</code>.<a class="fnref" id="fnref10-14" href="#fn10-14"><sup>14</sup></a> A change at any level invalidates the cache for that level and every level after it. Those two rules, the prefix order and cascading invalidation, are the load-bearing ones. Table 6-8 gathers the finer mechanics as reference to return to when a caching design misbehaves, rather than material to memorise now.</p>
+<p><strong>Table 6-8. Prompt caching mechanics and traps</strong></p>
+<table>
+<thead>
+<tr><th>Mechanic</th><th>Rule</th><th>Trap</th></tr>
+</thead>
+<tbody>
+<tr><td>Prefix order</td><td>Cacheable content is ordered <code>tools</code>, <code>system</code>, <code>messages</code></td><td>Placing stable examples after volatile user content</td></tr>
+<tr><td>Invalidation</td><td>A change at one level invalidates that level and those after it</td><td>Putting a timestamp inside the cached prefix</td></tr>
+<tr><td>Breakpoints</td><td>Up to four cache breakpoints can separate content that changes at different rates</td><td>Treating every block as independently cacheable</td></tr>
+<tr><td>Lookback</td><td>A cache hit is sought within roughly 20 blocks of a breakpoint</td><td>Adding more than 20 blocks in a turn without an intermediate breakpoint, silently losing the hit</td></tr>
+<tr><td>Minimum size</td><td>Each model has its own documented minimum cacheable token threshold, from the hundreds into the low thousands of tokens, below which the prefix is processed uncached</td><td>A sub-threshold prefix is silently not cached; <code>cache_creation_input_tokens</code> reads 0 in the response when caching does not activate</td></tr>
+<tr><td>Workload fit</td><td>Savings require repeated reads</td><td>Using caching for a one-off prompt</td></tr>
+</tbody>
+</table>
+<p>For non-interactive bulk work, such as extracting from thousands of documents, the Message Batches API processes requests asynchronously at half the standard token price. It stacks with prompt caching, which is a further cost lever where latency is not a concern.<a class="fnref" id="fnref10-15" href="#fn10-15"><sup>15</sup></a> Cache reuse in a batch depends on when matching requests execute. Evaluate the one-hour TTL where a longer reuse window can justify its write premium; neither TTL guarantees a hit. Use the measured economics in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-models-prompting-context">Chapter 9</a> and the expiry and fallback exercise in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a>.</p>
+<p>Context management prevents facts from disappearing as the conversation grows. Reliability design handles the next failure class: errors, partial progress and recovery state that can be hidden, swallowed or discarded unless the system represents them explicitly.</p>
+<h2>Reliability: Errors, Recovery and Escalation</h2>
+<h3>Structured Errors and Recovery</h3>
+<p>When a subagent fails, what it returns to the coordinator determines whether the system recovers or stalls. A bare “operation failed” gives the coordinator nothing, so every error response should carry four fields.</p>
+<p><strong>Table 6-9. Structured error fields</strong></p>
+<table>
+<thead>
+<tr><th>Field</th><th>Purpose</th><th>Why it matters</th></tr>
+</thead>
+<tbody>
+<tr><td>Error category</td><td>Names the kind of failure, such as timeout, permission, validation or policy violation</td><td>Lets the coordinator select the right recovery path</td></tr>
+<tr><td>Retryable</td><td>Whether an unchanged attempt is eligible for retry</td><td>Supports recovery alongside the category, caller budget and replay-safety checks</td></tr>
+<tr><td>Attempted query</td><td>Records what the subagent tried to do</td><td>Prevents blind repetition of the same failed action</td></tr>
+<tr><td>Partial results and alternatives</td><td>Carries useful data and possible next moves</td><td>Lets the coordinator resume from the missing pieces</td></tr>
+</tbody>
+</table>
+<p>Partial results are underrated. A subagent that retrieved three of five documents still holds useful data, and sending it lets the coordinator fetch only the missing two rather than restarting.</p>
+<p>As <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> established, this four-field structure is an application pattern built on the API’s <code>is_error</code> and <code>content</code>.<a class="fnref" id="fnref10-16" href="#fn10-16"><sup>16</sup></a> A well-formed error response, returned as the <code>content</code> of a <code>tool_result</code> with <code>is_error: true</code>, looks like this:</p>
+<figure class="code"><pre><span></span><span class="linenos">1 </span><span class="p">{</span>
+<span class="linenos">2 </span>  <span class="nt">"error_category"</span><span class="p">:</span> <span class="s2">"timeout"</span><span class="p">,</span>
+<span class="linenos">3 </span>  <span class="nt">"retryable"</span><span class="p">:</span> <span class="kc">true</span><span class="p">,</span>
+<span class="linenos">4 </span>  <span class="nt">"attempted_query"</span><span class="p">:</span> <span class="s2">"fetch_documents(ids=[1,2,3,4,5])"</span><span class="p">,</span>
+<span class="linenos">5 </span>  <span class="nt">"partial_results"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos">6 </span>    <span class="nt">"retrieved"</span><span class="p">:</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">],</span>
+<span class="linenos">7 </span>    <span class="nt">"missing"</span><span class="p">:</span> <span class="p">[</span><span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">]</span>
+<span class="linenos">8 </span>  <span class="p">}</span>
+<span class="linenos">9 </span><span class="p">}</span>
+</pre></figure>
+<p>Here the failed operations are reads. The coordinator uses <code>retryable</code> alongside its remaining retry budget, and uses <code>partial_results</code> to fetch only documents 4 and 5. If those reads remain unavailable, it preserves the three successful results and reports the coverage gap. A worker can recover transient failures locally within an agreed budget; after that it passes its attempted recovery and remaining gaps to the coordinator.</p>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-tools">Chapter 3</a> separates failure reporting from retry policy. Set <code>is_error: true</code> when execution fails, then classify the cause:</p>
+<ul>
+<li>A transient service failure may justify backoff and another safe attempt.</li>
+<li>Invalid arguments need correction.</li>
+<li>Denied permission needs an authorised change.</li>
+<li>A business-rule violation needs an explanation or the defined escalation path.</li>
+</ul>
+<p>An empty result is a successful query with no matches, not evidence that a retry is required.</p>
+<p>Recovery must also preserve uncertainty. A timeout does not prove that a write failed to take effect. Check the service’s operation status or supported idempotency mechanism before replaying, and hold an unresolved action rather than risk duplicating it. The retry flag is application metadata, not authority to repeat a consequential operation or override a permission boundary. The same discipline applies to budgets: retries already performed by an SDK count towards the application’s overall recovery plan.<a class="fnref" id="fnref10-17" href="#fn10-17"><sup>17</sup></a></p>
+<div class="note warning">
+<p><strong>Silent suppression</strong>: a subagent fails but returns a success status with empty results, so the coordinator produces confidently wrong output, invisible to monitoring because the subagent reports application-level success, even though platform telemetry would surface a genuine error or refusal. This is the worst failure mode; a failure must be surfaced, never swallowed. <strong>Immediate termination</strong>: a failing subagent tears down the pipeline and discards every other subagent’s work; only the coordinator may terminate (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>).</p>
+</div>
+<h3>The Three-Layer Model</h3>
+<p>Reliable production systems combine three layers, each addressing a different failure dimension.</p>
+<p><strong>Table 6-10. The three-layer reliability model</strong></p>
+<table>
+<thead>
+<tr><th>Layer</th><th>Mechanism</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td>Error layer</td><td>Structured error propagation</td><td>Makes failures visible and actionable</td></tr>
+<tr><td>Context layer</td><td>Scratchpad, <code>/compact</code>, case facts block</td><td>Preserves findings beyond the context window</td></tr>
+<tr><td>Recovery layer</td><td>Manifest file</td><td>Enables resumption after a session crash</td></tr>
+</tbody>
+</table>
+<p>Each covers a gap the others cannot. Without the error layer, failures are invisible and silent suppression goes uncaught. Without the context layer, information is lost as the conversation grows. Without the recovery layer, a crash resets progress to zero, since it is an external event the error layer cannot prevent. Combine all three and failures are structured and visible, findings persist to disk and progress is checkpointed.</p>
+<h3>Calibrated Signals for Human Review</h3>
+<p>Reliability includes knowing when to hand off. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> established explicit human requests, policy gaps and exhausted recovery as escalation conditions. A model’s unsupported assertion that it is uncertain is a different kind of evidence. It must not substitute for those conditions or for a required approval.</p>
+<p><strong>Calibration</strong> checks how a score relates to observed correctness on labelled cases. Asking the model for a number does not establish that relationship: a score of 0.95 is not automatically a 95 per cent chance of being right. A model-produced score can nevertheless become a useful routing input after its relationship to outcomes has been measured for the relevant task. The public Foundations guide includes labelled-set calibration, field-level confidence and ongoing sampling in its human-review objectives.<a class="fnref" id="fnref10-18" href="#fn10-18"><sup>18</sup></a></p>
+<p>Start with representative examples whose correct outcomes have been established independently. Group results by score range, document type and field, and measure correctness within each group. Use a calibration set to choose or adjust thresholds, then evaluate the selected rule on held-out cases that were not used to tune it. Choose the rule against the permitted error rate and review capacity, rather than treating the model’s numeric scale as a probability by definition. If the scores do not separate reliable from unreliable results, do not use them as a routing signal.</p>
+<p>The distinction changes the control decision in each of the following cases.</p>
+<p><strong>Table 6-11. Confidence evidence and review decisions</strong></p>
+<table>
+<thead>
+<tr><th>Evidence</th><th>What it establishes</th><th>Review decision</th></tr>
+</thead>
+<tbody>
+<tr><td>Unvalidated self-reported score</td><td>The model produced a number, not a measured accuracy estimate</td><td>Do not automate acceptance or hide findings on this basis</td></tr>
+<tr><td>Score evaluated against independent labels by field and input type</td><td>An observed relationship between the signal and errors in the evaluated population</td><td>Set and test a risk-appropriate threshold; continue sampling accepted cases</td></tr>
+<tr><td>Failed validation or contradictory source evidence</td><td>A specific unresolved defect or conflict</td><td>Check the source or route the affected field for review regardless of a high score</td></tr>
+<tr><td>Policy-required approval</td><td>A mandatory workflow condition</td><td>Hold the action until approval; confidence cannot waive it</td></tr>
+</tbody>
+</table>
+<p>Consider an original, illustrative records-extraction pilot. On a held-out set, among fields assigned scores of at least 0.90, printed identifiers are correct in 198 of 200 cases and handwritten locations in 150 of 200. Their observed accuracies are 99 per cent and 75 per cent respectively. Across the equally sized groups, 348 of 400 are correct, or 87 per cent. Neither the common score threshold nor that average justifies treating both groups alike.</p>
+<p>The handwritten field needs review and diagnosis. The printed field is a candidate for reduced review only if its error rate and sampling uncertainty meet the agreed requirement; two hundred observations do not establish a universal guarantee. Suppose policy also requires approval before a record is published externally. That approval still applies to a record whose extracted fields all passed the quality threshold. Acceptance of an extracted value and permission to publish are separate decisions.</p>
+<p>Keep sampling auto-accepted results, stratified by field and input type, because reviewing only low-scoring cases hides confident errors. A new document layout or a changed model/prompt pairing can invalidate the relationship previously measured. Field-level routing reduces unnecessary review, but a conflict involving several fields must travel with enough surrounding evidence for the reviewer to resolve it. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> develops evaluation and sampling, while <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> adds stakes, reversibility and queue behaviour to the routing decision.</p>
+<p>Reliability is where judgement is tested most sharply, so it is the right place to gather the failure patterns that recur across every domain.</p>
+<p><strong>Table 6-12. Cross-domain failure patterns</strong></p>
+<table>
+<thead>
+<tr><th>Failure pattern</th><th>Looks like</th><th>Why wrong</th><th>Correct instinct</th></tr>
+</thead>
+<tbody>
+<tr><td>Prompt band-aid</td><td>The question demands a guarantee; the answer offers better wording</td><td>Prompts make behaviour more likely, not enforced</td><td>Use a hook, schema, permission rule or validator</td></tr>
+<tr><td>Over-engineered first step</td><td>The answer proposes a rebuild before a targeted fix</td><td>Complexity arrives before diagnosis</td><td>Choose the smallest correct mechanism</td></tr>
+<tr><td>Premature infrastructure</td><td>A routing layer or classifier appears before clearer descriptions</td><td>It adds moving parts before fixing the interface</td><td>Improve descriptions, criteria or scope first</td></tr>
+<tr><td>Unsupported sentiment or confidence routing</td><td>Escalation on anger alone, or acceptance based on an unvalidated score</td><td>The signal has not been shown to support the decision</td><td>Use explicit policy and validated quality signals; retain mandatory gates</td></tr>
+<tr><td>Single-score monitoring</td><td>One aggregate quality score, or pre-deployment evals, stands in for production monitoring</td><td>A single signal hides regressions, and pinning routes without quality checks turns a transient fault into a persistent one</td><td>Monitor independent dimensions on live traffic and verify quality before fixing routing</td></tr>
+</tbody>
+</table>
+<p>A companion filter handles the cases the guarantee test leaves tied. Most unsound fixes are reasonable ones applied too <em>late</em>, so prefer the design that acts at the earliest layer where the fault originates: the tool description before the routing layer, the schema before output repair, the hook before post-hoc cleanup. It is the same earliest-layer instinct <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-foundations">Chapter 1</a> named, applied as a tie-breaker.</p>
+<p>The one-line filter that resolves most of these is simple: when two designs both seem plausible, ask whether each <em>guarantees</em> the outcome or merely makes it <em>more likely</em>. Where the requirement is phrased as “must”, “never” or “guarantee”, the guarantee wins, and the guarantee always comes from a deterministic mechanism. That filter, distilled from every domain in this book, is the most portable piece of judgement you can carry into the exam. It is also the most accurate description of what an architect’s judgement is: knowing the difference between a system that enforces and a prompt that asks.</p>
+<h2>Diagnosing a Context or Reliability Failure</h2>
+<p>The two halves of this chapter fail in ways that look alike from the outside. A wrong answer can mean the fact never reached the window, or reached it and was ignored, or was summarised away, or arrived from a tool that failed silently. Each has a different remedy, and reaching for the wrong one leaves the cause in place.</p>
+<p><strong>Table 6-13. Matching the remedy to the symptom</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Where the failure actually is</th></tr>
+</thead>
+<tbody>
+<tr><td>Facts stated early are ignored later</td><td>Position: critical data has drifted into the middle of the window</td></tr>
+<tr><td>The window fills faster than the task progresses</td><td>Tool results, untrimmed at the hook layer or uncleared by context editing</td></tr>
+<tr><td>Compressing history loses exactly what mattered</td><td>Summarisation drops identifiers, amounts and decisions first</td></tr>
+<tr><td>Findings vanish between sessions</td><td>Nothing was persisted; scratchpad and manifest files are not reloaded automatically</td></tr>
+<tr><td>The cache never hits</td><td>Cached content is not at the beginning of the message sequence, or the prefix changed</td></tr>
+<tr><td>A retry may have already committed a write</td><td>Replay safety: a timeout does not establish that the write never happened</td></tr>
+<tr><td>A subagent failure stalls the coordinator</td><td>The error carried no structure, so nothing downstream could act on it</td></tr>
+<tr><td>A confident answer turns out to be wrong</td><td>Unvalidated confidence was read as a calibrated signal</td></tr>
+<tr><td>An escalation has no reviewer available</td><td>The degradation path was never decided, so the system blocks or proceeds unsupervised</td></tr>
+</tbody>
+</table>
+<p>The pattern across the table is that the visible symptom is almost never where the fix belongs. Context failures surface at the point the answer is produced, and reliability failures surface at the point a caller acts on a result. But both originate earlier: in what was placed in the window, what was allowed to leave it, or what a failing component reported about itself.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Context is finite working memory.</strong> Instructions, messages, tool exchanges and reasoning consume the budget, while the stateless API needs relevant history on each request. Context management belongs in the architecture, not only in emergency cleanup.</li>
+<li><strong>Important facts need deliberate placement.</strong> Long inputs can make information in the middle harder to use reliably. Maintain a compact, verified case-facts block with identifiers and constraints and refresh it as the task changes rather than assuming a larger window restores attention.</li>
+<li><strong>Trim tool output before it becomes conversation history.</strong> Project useful fields, bound results and use a suitable tool boundary or post-tool hook. Keep provenance for revisiting the source; a shorter result that removes decisive evidence is not an improvement.</li>
+<li><strong>Delegate verbose exploration with an explicit return contract.</strong> A subagent can spend its own context on research and return a concise finding. Supply the question, constraints and required evidence, then preserve uncertainties instead of treating compression as independent verification.</li>
+<li><strong>Summarisation must preserve operational facts.</strong> Retain IDs, amounts, dates, thresholds, unresolved questions and next steps. Manual or automatic compaction can lose those details, including during unattended work; verify the retained state before using it to authorise a consequential action.</li>
+<li><strong>Scratchpads and manifests preserve different state.</strong> Notes retain findings outside the conversation, while a progress manifest records completed work and recovery position. Deliberately define what gets persisted; session resumption, checkpoints and memory mechanisms do not automatically reconstruct every missing obligation.</li>
+<li><strong>Retrieval supplies evidence when it is needed.</strong> Hybrid search combines lexical and semantic matches, contextual retrieval improves chunk interpretation and reranking refines candidates. Measure whether the right evidence arrives rather than loading whole documents simply because the window can hold them.</li>
+<li><strong>Caching depends on a stable reusable prefix.</strong> Put repeated instructions and reference material before variable input, then measure reads and writes. Caching reduces repeated processing cost; it does not remove context occupancy, refresh stale sources or make an irrelevant prefix useful.</li>
+<li><strong>Caching and batching need a workload calculation.</strong> Compare applicable write premiums, read prices and lifetimes against actual reuse, including expiry and concurrent misses. Independent offline work may suit discounted batches, provided delayed or expired results have an explicit recovery path.</li>
+<li><strong>Recovery follows failure category and replay safety.</strong> Return the attempted operation, error category and partial results. Retry safe transient failures within budget, correct invalid inputs and stop unchanged policy failures; reconcile an uncertain write before another attempt can duplicate it.</li>
+<li><strong>Reliability requires visibility, preservation and recovery together.</strong> Structured errors expose failures, retained context preserves task meaning and a manifest supports restart. Keep accepted partial work and explicit handoff conditions so an interrupted workflow does not silently become an apparently completed one.</li>
+<li><strong>Review signals need calibration and continuing checks.</strong> Validate thresholds against labelled cases by field and document type, sample accepted results and revalidate after changes. A high score cannot waive an explicit handoff request, unresolved source conflict or mandatory approval.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-professional-exam">Chapter 7</a> introduces the Professional remit, which assumes these Foundations mechanisms and applies them to production architecture decisions.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Why is context management architecturally required rather than optional?</strong> Tie your answer to the stateless API.</li>
+<li><strong>An agent keeps “forgetting” a policy threshold captured early in a long conversation.</strong> Explain the mechanism and give the structural fix, including the four rules of a case facts block.</li>
+<li><strong>Distinguish proactive tool-result trimming from reactive cleanup, and say which hook performs the proactive version.</strong></li>
+<li><strong>When is progressive summarisation safe, and when is it a reliability failure?</strong> Why is auto-compaction a risk you cannot control in CI/CD, even though you cannot type <code>/compact</code> there?</li>
+<li><strong>A subagent returns only “operation failed”.</strong> Why is this inadequate, what four fields should it return and what must the coordinator check before acting on its retry flag?</li>
+<li><strong>A read times out, an invalid date is rejected, a write is denied permission and a successful query returns no matches.</strong> Give the recovery decision and <code>is_error</code> state for each. What changes if a timeout occurs after a write may have committed?</li>
+<li><strong>Name the three reliability layers and the failure each prevents.</strong> What goes wrong if the recovery layer is missing?</li>
+<li><strong>At the same score threshold, a held-out extraction set has 198 correct printed fields out of 200 and 150 correct handwritten fields out of 200.</strong> Calculate both accuracies and the combined accuracy. Is one automatic-acceptance rule justified? Explain how to validate routing and whether a high score can waive required publication approval.</li>
+<li><strong>A prompt-caching design puts a per-request timestamp inside the cached prefix and is used for a one-off request.</strong> Explain both mistakes.</li>
+<li><strong>Distinguish a scratchpad file from a manifest file.</strong> Which recovers context, which recovers progress and why are neither automatic Claude Code features?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn10-1">Anthropic’s context-windows guide describes the window as the model’s working memory, explains that all conversation history accumulates within it and notes that extended-thinking tokens count towards the limit. Previous thinking blocks are stripped from later turns automatically, so they do not permanently consume the window; the exception is an in-flight tool-use cycle, where the thinking block must be returned with the tool result. https://platform.claude.com/docs/en/build-with-claude/context-windows <a class="back" href="#fnref10-1">↩︎</a></li>
+<li id="fn10-2">Anthropic’s context-windows guide lists the per-model window sizes, describes context rot, the gradual degradation of recall as the window fills and documents context-awareness token-budget signalling for supported models. https://platform.claude.com/docs/en/build-with-claude/context-windows <a class="back" href="#fnref10-2">↩︎</a></li>
+<li id="fn10-3">Anthropic’s token-counting guide documents the <code>/v1/messages/count_tokens</code> endpoint, which returns an input-token estimate before a request is sent (the count may differ from actual usage by a small amount). It is free to use but subject to its own rate limits, separate from message creation. https://platform.claude.com/docs/en/build-with-claude/token-counting <a class="back" href="#fnref10-3">↩︎</a></li>
+<li id="fn10-4">Claude Code’s hooks reference documents the <code>PostToolUse</code> event and the <code>updatedToolOutput</code> field that replaces a tool’s result before the model sees it. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref10-4">↩︎</a></li>
+<li id="fn10-5">Anthropic’s context-editing guide documents the server-side clearing of older tool results and extended-thinking blocks (<code>clear_tool_uses_20250919</code> and <code>clear_thinking_20251015</code>), configured through the <code>context_management</code> parameter. https://platform.claude.com/docs/en/build-with-claude/context-editing <a class="back" href="#fnref10-5">↩︎</a></li>
+<li id="fn10-6">Claude Code’s cost-management guide documents the <code>/compact</code> command, custom compaction instructions and auto-compaction that summarises conversation history when approaching context limits. https://code.claude.com/docs/en/costs <a class="back" href="#fnref10-6">↩︎</a></li>
+<li id="fn10-7">Claude Code’s error reference documents that a context-window-exceeded condition falls back to manual approval interactively but aborts a non-interactive run, and that an over-long conversation can fail compaction itself. Claude Code retries transient capacity errors before surfacing them, and <code>CLAUDE_CODE_RETRY_WATCHDOG</code> makes an unattended session keep retrying rather than fail. https://code.claude.com/docs/en/errors <a class="back" href="#fnref10-7">↩︎</a></li>
+<li id="fn10-8">Anthropic’s compaction guide documents server-side compaction: a configurable token trigger, the pause-after-compaction workflow and custom summarisation instructions. https://platform.claude.com/docs/en/build-with-claude/compaction <a class="back" href="#fnref10-8">↩︎</a></li>
+<li id="fn10-9">Anthropic’s memory-tool guide documents the client-side memory tool, the file-store commands the model uses and its role in persisting state across sessions and compaction boundaries. https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool <a class="back" href="#fnref10-9">↩︎</a></li>
+<li id="fn10-10">Anthropic’s contextual-retrieval write-up describes prepending chunk-specific explanatory context to each chunk before embedding and indexing, combining semantic (embedding) search with lexical BM25 search, and adding a reranking stage over the top retrieved chunks. It reports retrieval-failure reductions of roughly 35 per cent for contextual embeddings alone, 49 per cent with BM25 added and 67 per cent with reranking on top. https://www.anthropic.com/engineering/contextual-retrieval <a class="back" href="#fnref10-10">↩︎</a></li>
+<li id="fn10-11">Anthropic’s context-engineering guidance and the Claude Code context-window documentation describe delegating exploration to a subagent whose isolated context absorbs the file reads and returns only a condensed summary, reporting condensation ratios of roughly ten- to twentyfold and worked examples of over ninety per cent context saving. https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents <a class="back" href="#fnref10-11">↩︎</a></li>
+<li id="fn10-12">Anthropic’s rate-limits documentation states that for most current models cache-read tokens do not count towards the input-tokens-per-minute limit, so a high cache-hit rate raises effective throughput without a limit increase. https://platform.claude.com/docs/en/api/rate-limits <a class="back" href="#fnref10-12">↩︎</a></li>
+<li id="fn10-13">Anthropic lists cache-write premiums and model-specific read rates; use the relevant row rather than assuming one multiplier applies to every model. https://platform.claude.com/docs/en/about-claude/pricing <a class="back" href="#fnref10-13">↩︎</a></li>
+<li id="fn10-14">Anthropic’s prompt-caching guide documents that cached content must form a prefix at the beginning of the prompt in the order <code>tools</code>, <code>system</code>, <code>messages</code>, that a change at one level invalidates the cache for that level and everything after it, that up to four cache breakpoints may be set per request and that each model has a minimum cacheable token threshold below which caching does not activate. https://platform.claude.com/docs/en/build-with-claude/prompt-caching <a class="back" href="#fnref10-14">↩︎</a></li>
+<li id="fn10-15">Anthropic’s batch-processing guide documents the Message Batches API: asynchronous processing at 50 per cent of standard token prices, combinable with prompt caching. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref10-15">↩︎</a></li>
+<li id="fn10-16">Anthropic’s guide to handling tool calls documents the <code>is_error</code> and <code>content</code> fields on <code>tool_result</code> blocks, set for tool execution errors and absent for ordinary results. https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls <a class="back" href="#fnref10-16">↩︎</a></li>
+<li id="fn10-17">Anthropic’s error reference documents distinct request-error categories and automatic SDK retries for transient failures. Application recovery must account for retries already performed below it. https://platform.claude.com/docs/en/api/errors <a class="back" href="#fnref10-17">↩︎</a></li>
+<li id="fn10-18">The public Claude Certified Architect – Foundations Exam Guide, tasks 4.6 and 5.5, includes model-reported scores, calibration using labelled validation sets and stratified sampling of high-confidence results. The guide is available through Anthropic’s certification resources. https://www.anthropic.com/learn <a class="back" href="#fnref10-18">↩︎</a></li>
+</ol></section>
+
+</body></html>

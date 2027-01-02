@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 8. Solution Design &amp;amp; Architecture</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 8. Solution Design &amp; Architecture</h1>
+<figure><img src="images/ch08-chapter-illustration.png" alt=""/></figure>
+<p>Professional architecture starts before the first model call. The architect has to turn a messy business problem into a bounded Claude system. That means deciding what the system should do, what it must not do, which pattern fits the task, how work decomposes and how success flows back into the design.</p>
+<p>That translation is the domain’s core skill. A Professional scenario hands you a production situation and asks for the architecture that fits, not the architecture that sounds most sophisticated.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Translate business problems into Claude-based AI solutions with clear success criteria</li>
+<li>Design end-to-end architectures across input, processing, output and feedback loops</li>
+<li>Select between augmented LLM, workflow and agentic patterns, escalating only on evaluation evidence</li>
+<li>Select the user product, implementation interface and delivery route, including runtime ownership</li>
+<li>Design multi-agent systems and orchestration strategies when the task shape requires them</li>
+<li>Apply decomposition techniques for complex problem solving</li>
+<li>Quantify a multi-step design’s reliability against an end-to-end target and place verification gates where the budget requires them</li>
+<li>Design failure handling and recovery into the architecture: stop-reason dispatch, retry and fallback strategy, and principled loop termination</li>
+<li>Calculate operating cost, potential benefit and payback, testing volume and remaining human effort against quality and latency constraints</li>
+</ul>
+<h2>Translating Business Problems</h2>
+<p>A business request arrives in the language of outcomes: reduce handle time, process claims faster, give engineers better code review, make policy search more reliable. The architect’s first job is not to choose a model. It is to translate that request into a task the system can perform and a metric the organisation can accept.</p>
+<p>That translation has four parts.</p>
+<p><strong>Define the decision or work product.</strong> “Improve support” is not a system boundary. “Classify the case, retrieve the relevant policy, draft a response and escalate when identity or refund authority is uncertain” is.</p>
+<p><strong>Identify the source of truth.</strong> A Claude system can reason over provided context, call tools and retrieve documents, but the architect decides which system owns each fact. Customer identity belongs to an identity service, refund authority to a business system, policy text to the governed knowledge base and generated prose to Claude.</p>
+<p><strong>Set success criteria.</strong> Use measurable criteria: task completion rate, p95 latency, escalation precision, cost per completed case, hallucination rate or policy-citation coverage. “Works well” is not an architectural target.<a class="fnref" id="fnref13-1" href="#fn13-1"><sup>1</sup></a></p>
+<p><strong>Choose the human boundary.</strong> Some outcomes are advice; others are actions. A generated summary can often go straight to a user. A refund, diagnosis, denial, employment decision or regulated disclosure needs explicit authority, validation or human review.</p>
+<p>The first professional move is sometimes to say no. Claude is a strong fit when the work involves unstructured language, semantic judgement, synthesis across documents, multilingual communication or repeated knowledge work that changes often enough to make rigid rules brittle. It is a weaker fit when the task is a deterministic calculation, a fixed rules engine, a simple database lookup or a workflow whose categories are stable and already handled cheaply by ordinary code.</p>
+<p>That feasibility gate is not anti-AI caution. It is architecture. If ticket routing only checks whether a subject line contains “P1” or “outage”, a rule engine is cheaper and more predictable. If routing depends on interpreting vague user language, distinguishing billing from entitlement from product defects and explaining the reason for the route, Claude becomes a better candidate.</p>
+<p><strong>Table 8-1. Translating a business request</strong></p>
+<table>
+<thead>
+<tr><th>Stakeholder request</th><th>Architect’s translation</th></tr>
+</thead>
+<tbody>
+<tr><td>“Reduce support backlog”</td><td>Which cases can be deflected, which need human support and what escalation accuracy is acceptable?</td></tr>
+<tr><td>“Summarise contracts faster”</td><td>Which fields, clauses, citations and expert-review gates define a correct summary?</td></tr>
+<tr><td>“Improve developer productivity”</td><td>Which repeated code tasks have enough context and test coverage for safe automation?</td></tr>
+<tr><td>“Search policies conversationally”</td><td>Which source is authoritative, how retrieval is evaluated and how unsupported answers are refused?</td></tr>
+<tr><td>“Automate claims review”</td><td>Which steps are advice, which are regulated decisions and which need human authority?</td></tr>
+</tbody>
+</table>
+<p>Good translation also produces non-goals. If the system drafts a support response but must never approve refunds, say so. If it can summarise clinical notes but not provide a diagnosis, say so. Non-goals prevent scope creep, narrow the tool surface and make evaluation possible.</p>
+<h2>Product, Interface and Delivery Route</h2>
+<p>Make three linked choices. First, identify where the user does the work and whether an existing product fits. Then decide who owns execution and application state. Finally, select a delivery route that satisfies the hard constraints. MCP connects tools to a host; it is not an alternative end-user product.</p>
+<p>For conversational work around shared reference material, Claude chat and Projects can supply a ready-made experience with project knowledge and instructions.<a class="fnref" id="fnref13-2" href="#fn13-2"><sup>2</sup></a> Claude Code fits repository work and developer workflows already established in Foundations. Cowork provides an agentic work surface for knowledge tasks involving files and connected services.<a class="fnref" id="fnref13-3" href="#fn13-3"><sup>3</sup></a> Browser work may suit Claude in Chrome, while document and spreadsheet work may fit Claude for Microsoft 365. Verify the relevant application, device, subscription and administrator controls before promising deployment; a product name does not establish entitlement or access to every file.<a class="fnref" id="fnref13-4" href="#fn13-4"><sup>4</sup></a> Office integration can reduce copying between tools, but it does not remove the need to review consequential edits.<a class="fnref" id="fnref13-5" href="#fn13-5"><sup>5</sup></a></p>
+<p>If customers require an embedded, tenant-aware workflow, the application team may need to own the experience instead. A client SDK supplies API access and request-handling conveniences; it does not become an agent runtime merely because it is called an SDK. The Agent SDK supplies a loop and tools in a process the team operates, while Managed Agents is a separate hosted execution service. Select the required ownership boundary before comparing convenience.<a class="fnref" id="fnref13-6" href="#fn13-6"><sup>6</sup></a> The API itself remains the service contract beneath a client library. A custom loop and an Agent SDK application are different implementation choices, not different cloud providers.</p>
+<p>Only then choose a route. The first-party API, Amazon Bedrock, Google Cloud’s Claude offering, Microsoft Foundry and Claude Platform on AWS have distinct operational and commercial boundaries. In particular, Bedrock is AWS-operated, while Claude Platform on AWS is Anthropic-operated on AWS. A common marketplace does not make them the same service. Check required features and models for the exact route rather than assuming parity.<a class="fnref" id="fnref13-7" href="#fn13-7"><sup>7</sup></a> <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a> carries those choices into identity, traces and operations; <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-compliance-governance">Chapter 14</a> supplies the compliance evidence test.</p>
+<h2>Worked Example: An Embedded Maintenance Assistant</h2>
+<p>In an original brief, an equipment-maintenance portal needs customer-specific manual answers inside its existing login. Two hard constraints are enforced: tenant isolation and a complete application audit trail for each answer. The organisation already buys AWS services, but no regional or contractual route has yet been approved.</p>
+<p>Recommend an application-owned API workflow with authorised retrieval, source-grounded drafting and answer validation. A client SDK is enough for the initial fixed sequence; use an agent runtime only if evaluated tasks require dynamic tool selection.</p>
+<p>Consider the alternatives in turn. Chat or Projects might serve internal exploration, but the brief gives no evidence that they meet the portal’s embedded identity and audit requirements. Browser automation adds an unnecessary UI dependency where the portal already exposes APIs. Bedrock and Claude Platform on AWS are candidates, not conclusions: compare the required feature set, access controls, execution geography, retention, procurement and observed latency before choosing. Record unresolved checks as launch conditions. Existing cloud spend alone cannot close them.</p>
+<h2>End-to-End Architecture</h2>
+<p>A complete Claude architecture has four stages: input, processing, output and feedback.</p>
+<p><strong>Table 8-2. The end-to-end design path</strong></p>
+<table>
+<thead>
+<tr><th>Stage</th><th>Architect’s decision</th><th>Typical failure</th></tr>
+</thead>
+<tbody>
+<tr><td>Input</td><td>Which instructions, history, tools and retrieved evidence enter context</td><td>Loading too much context or omitting the authoritative source</td></tr>
+<tr><td>Processing</td><td>Which model, pattern, tool choices and reasoning controls are used</td><td>Letting the model choose among ambiguous tools</td></tr>
+<tr><td>Output</td><td>How tool calls, structured results, citations and final responses are delivered</td><td>Treating valid JSON or polished prose as proof of correctness</td></tr>
+<tr><td>Feedback</td><td>How tool results, evaluations, user corrections and monitoring change the system</td><td>Shipping without a loop that detects degradation</td></tr>
+</tbody>
+</table>
+<p>The important move is to trace data through the whole path. If a design says “use RAG”, ask where documents are ingested, how chunks are formed, how retrieval is evaluated, how evidence is injected and what happens when the retrieved evidence does not support an answer. If a design says “use an agent”, ask which tools it can call, what feedback each tool result gives it, when it stops and what guardrails constrain high-consequence actions.</p>
+<p>The input stage carries one decision the table only implies: how the system gets knowledge that changes. Three approaches put knowledge in front of a model, and they differ mainly in how they behave once the underlying source moves.</p>
+<p><strong>Table 8-3. Getting changing knowledge into the system</strong></p>
+<table>
+<thead>
+<tr><th>Approach</th><th>How knowledge arrives</th><th>Fits when</th></tr>
+</thead>
+<tbody>
+<tr><td>Retrieval over the live source</td><td>The system queries the source of truth at request time and injects only the relevant slice</td><td>The data changes faster than any rebuild cycle, or the corpus is too large to sit in context</td></tr>
+<tr><td>Static context</td><td>The corpus is assembled into the prompt prefix once and cached across requests</td><td>The corpus is small and stable; the practical boundary sits at roughly 200,000 tokens, around 500 pages</td></tr>
+<tr><td>Trained-in knowledge</td><td>The knowledge is held in model weights and answered from parametric memory</td><td>The knowledge is general and effectively fixed: background language, domain conventions, stable terminology</td></tr>
+</tbody>
+</table>
+<p>The decisive variable is volatility, not sophistication. Static context and trained-in knowledge are both snapshots: each is correct as of the moment it was assembled and stale from the first change afterwards. Neither survives a catalogue that turns over daily, because any rebuild or re-training cadence lags the data it is meant to represent. A system confidently quoting yesterday’s prices is worse than one that has to make a call to find today’s.</p>
+<p>Retrieval over the live source is the only option whose freshness is a property of the request rather than of the last build. Corpus size decides between the other two only once volatility has been settled. Below the threshold, loading the whole corpus and caching it is cheaper and more accurate than a retrieval pipeline.<a class="fnref" id="fnref13-8" href="#fn13-8"><sup>8</sup></a></p>
+<p>Feedback is not one mechanism but five, operating at distinct timescales and served by different architectural components.</p>
+<p><strong>Table 8-4. Feedback loops and their timescales</strong></p>
+<table>
+<thead>
+<tr><th>Loop</th><th>Timescale</th><th>What feeds back</th></tr>
+</thead>
+<tbody>
+<tr><td>Agentic loop</td><td>Within a task</td><td>Tool results re-enter the next model turn as ground truth</td></tr>
+<tr><td>Evaluator-optimiser</td><td>Within a session</td><td>Critique feeds back into generation</td></tr>
+<tr><td>Human checkpoint</td><td>Between requests</td><td>Human judgement gates high-risk steps</td></tr>
+<tr><td>Eval-driven development</td><td>Hours to days</td><td>Test-suite results change prompts, retrieval, tools and model choice</td></tr>
+<tr><td>Production telemetry</td><td>Weeks</td><td>Aggregate quality, cost and latency signals drive architectural revision</td></tr>
+</tbody>
+</table>
+<p>The architect decides which loops a given system needs and gives each a bounded termination. The longest loop is the one most often left open. Telemetry that only fills a dashboard observes a problem without fixing it, whereas telemetry wired to trigger an evaluation cycle turns a signal into a change. A system with cost and latency dashboards but no measure of whether its answers are correct has built the first three stages and stopped.</p>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> sets out what closes the loop: sampling production outputs and grading them against the same rubric the launch gate used, and routing a minority to human reviewers whose corrections return as labelled cases.</p>
+<p>Consider the refund-support scenario from Part I, raised to Professional level. The input stage assembles the user request, the support policy, the conversation history, the identity status and a small set of tool definitions. The processing stage classifies the request, retrieves policy if needed and decides whether a tool call is appropriate. The output stage may draft a response, request an identity check or propose a refund tool call. The feedback stage includes the tool result, the customer’s next message, the support agent’s override and later evaluation of whether the case was handled correctly.</p>
+<p>That trace exposes design mistakes quickly. If identity status is only natural-language context, the refund tool can still be called with no verified identity. If the policy text is copied into every request, the system pays for irrelevant context and may still miss the decisive clause. If the final answer is evaluated for tone but not policy correctness, the system can sound helpful while breaking the rule it exists to follow.</p>
+<h2>Choosing the Architecture Pattern</h2>
+<p>Anthropic’s agent guidance is deliberately conservative: start with the simplest pattern that works, measure it and add complexity only when it improves outcomes.<a class="fnref" id="fnref13-9" href="#fn13-9"><sup>9</sup></a> That instinct is the one to develop.</p>
+<p>“Measure it” is the load-bearing half, and it describes a sequence rather than a sentiment:</p>
+<ol>
+<li><strong>Define the pass criteria.</strong> Set thresholds across fidelity, latency, cost and safety. These thresholds are what the escalation decision is gated on.</li>
+<li><strong>Exhaust the current tier.</strong> An augmented LLM still has prompt structure, retrieval, tool access, model choice, reasoning effort and caching to give. Most designs escalate long before those levers are spent.</li>
+<li><strong>Evaluate and record the shortfall.</strong> Note which dimensions fail and by how much. That shortfall is the evidence.</li>
+<li><strong>Prototype the next tier and compare deltas.</strong> Weigh what the change buys in the failing dimension against what it costs in latency, spend and operational complexity.</li>
+<li><strong>An embedded maintenance portal requires tenant isolation and a complete application audit trail, and the organisation already buys AWS services.</strong> Recommend a product/interface approach, explain which alternatives do not yet satisfy the brief and list the evidence needed to choose a delivery route.</li>
+</ol>
+<p>Step 2 is about spending the levers the current tier holds, not about prompting harder regardless of the symptom. Some failures are structural rather than instructional, and no amount of extra guidance or few-shot material will move them. The failure signature described under <em>Decomposition</em> tells the two apart, and it is worth reading before the ladder is climbed at all: a structural failure means the work was split wrongly, and no tier of pattern fixes that.</p>
+<p>Two habits separate a strong design here. First, the augmented LLM tier is a capable architecture in its own right rather than a placeholder before the real one, so treating it as a sketch to be replaced misreads the guidance. Second, an escalation without a rollback trigger is only half a decision. Name the metric that would send the design back down a tier if the more complex version underperforms in production.</p>
+<p><strong>Table 8-5. Architecture pattern selection</strong></p>
+<table>
+<thead>
+<tr><th>Pattern</th><th>Control model</th><th>Use when</th><th>Avoid when</th></tr>
+</thead>
+<tbody>
+<tr><td>Augmented LLM</td><td>One logical model turn with tools, retrieval or memory</td><td>The task has one main decision point</td><td>The task needs several dependent steps</td></tr>
+<tr><td>Workflow</td><td>Application code controls a predefined sequence of LLM calls</td><td>The steps are predictable and can be gated</td><td>The decomposition depends heavily on the input</td></tr>
+<tr><td>Agent</td><td>The model dynamically chooses steps and tools until completion</td><td>The path is open-ended and tool feedback matters</td><td>A fixed workflow can meet the requirement</td></tr>
+</tbody>
+</table>
+<p>An augmented LLM is not primitive. It can retrieve evidence, use tools and produce structured output. It is often the right answer for classification, extraction, summarisation and question answering over a bounded corpus.</p>
+<p>Workflows fit repeatable processes, and choosing among them is more granular than deciding “not an agent”. Each named workflow answers a different shape of predictability:</p>
+<ul>
+<li><strong>Prompt chaining</strong> fits linear work whose steps are known in advance. A contract review that must extract parties, extract dates, classify risk and draft a summary in that order gets clear gates between the steps.</li>
+<li><strong>Routing</strong> fits clean categories. A support system that first decides whether a ticket is billing, technical, account or abuse can send each category to a narrower prompt and a narrower tool set.</li>
+<li><strong>Parallelisation</strong> fits independent subtasks or voting. A security review needing separate checks for dependency risk, secret leakage and insecure configuration keeps each review focused and reduces wall-clock time.</li>
+<li><strong>Orchestrator-workers</strong> fits work where the central model must decide the subtasks from the input, because they cannot be enumerated at design time.</li>
+<li><strong>Evaluator-optimiser</strong> fits tasks with quality criteria explicit enough to judge against, and with measurable benefit from iteration.</li>
+</ul>
+<p>The evaluator-optimiser pattern deserves care, because it is the one most often specified without the parts that make it work. It is a poor fit when the evaluator has no independent evidence, no rubric or no stopping rule. A second model saying “looks good” is not an evaluation system. A useful evaluator checks against named criteria, returns actionable feedback and stops when either the criteria are met or the iteration budget is exhausted. That generate-and-critique pairing reappears twice more in this chapter, as a decomposition by opposition and as one way a coordinator can combine worker output, and those three requirements hold wherever it appears.</p>
+<p>Agents fit open-ended work. They need environmental feedback, scoped tools, explicit safety limits and human checkpoints where consequence demands it. The anti-pattern is not “agents are bad”; it is reaching for an agent because the word sounds sophisticated when the problem only needed a workflow.</p>
+<p>Choosing an agent leaves a further question open: who operates the loop. One option is a managed harness, where the platform holds the session, runs tools in its own sandbox and keeps long-running work alive across hours and client disconnections. The other is a loop built directly on the Messages API, where the application drives every turn and keeps fine-grained control over orchestration, model routing, caching and batching.</p>
+<p>For a regulated workload, check the selected product’s contractual and feature eligibility before choosing a runtime. The hosted Managed Agents product has its own state-retention boundary; that does not establish the eligibility of every self-hosted agent runtime. A custom loop also needs admissible features, stores and tools. Apply <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-compliance-governance">Chapter 14</a> to the full design rather than treating either runtime label as a compliance guarantee.</p>
+<p>One misconception here is worth naming, because it is a natural trap. Running the tool sandbox on your own infrastructure controls where code executes; it does not change what the provider sees, because tool inputs and outputs still cross the provider’s control plane. Self-hosting is a residency and network-access decision, not a data-retention one.<a class="fnref" id="fnref13-10" href="#fn13-10"><sup>10</sup></a></p>
+<h2>Decomposition</h2>
+<p>Decomposition is the bridge between the business problem and the architecture, and it is what the pattern choice rests on. A pattern follows the shape of the work, so the work has to be split correctly before the pattern can be right. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> establishes how a task is split and handed off inside a running system. The Professional question is how far up the business problem that split should start.</p>
+<p><strong>Table 8-6. Decomposition levels</strong></p>
+<table>
+<thead>
+<tr><th>Level</th><th>Pattern</th><th>Example</th></tr>
+</thead>
+<tbody>
+<tr><td>Single task</td><td>Augmented LLM</td><td>Classify one support ticket</td></tr>
+<tr><td>Linear subtasks</td><td>Prompt chain</td><td>Extract facts, then draft a response</td></tr>
+<tr><td>Independent subtasks</td><td>Parallel workflow</td><td>Review the same document for legal, security and product risk</td></tr>
+<tr><td>Dynamic subtasks</td><td>Orchestrator-workers</td><td>Plan and execute a multi-file code migration</td></tr>
+<tr><td>Open-ended execution</td><td>Agent</td><td>Investigate an incident with logs, code, tickets and repeated tool feedback</td></tr>
+</tbody>
+</table>
+<p>Read that as the task-shape view of the decision Table 8-5 makes on control model. Table 8-5 asks who decides the next step; this table asks how many steps there are and whether they can be known before the input arrives. They are two views of one choice, not two competing systems, and a design is only settled when both agree.</p>
+<h3>When to Decompose</h3>
+<p>Knowing when to decompose is a diagnostic skill, and the evidence is in the failure signature rather than in the prompt’s wording. When a single call is asked to cover many subtasks at once, overload shows up as a recognisable pattern:</p>
+<ul>
+<li>Some subtasks are completed and others silently dropped</li>
+<li>The rationale is thin where the task demanded depth</li>
+<li>Quality degrades as the number of simultaneous requirements rises</li>
+</ul>
+<p>That signature is structural. It says the call is carrying more than one model turn can reliably hold. The fix is to split the work into sequenced subtasks that each handle one requirement, passing structured output between the steps so nothing depends on the next call re-reading prose. Adding examples, sharpening wording or raising the reasoning effort treats a capacity problem as a comprehension one and leaves the dropped items dropped.</p>
+<p>The converse matters just as much, because decomposition is the wrong fix for every other failure class. A prompt that produces the wrong format, follows an ambiguous instruction inconsistently or lacks domain guidance fails in one place for one reason. Chaining it into steps adds latency and cost without touching the cause. Reach for decomposition when the symptom is incomplete coverage across many requirements; reach for the prompt when the symptom is one requirement handled badly.</p>
+<p>Good decomposition preserves accountability. Each subtask has an input, an expected output and a validation point. Bad decomposition splits work by convenience rather than dependency, producing fragments that cannot be recombined into a reliable answer.</p>
+<p>A decomposition has two useful tests. First, can each piece be evaluated on its own? If a step cannot be tested independently, the boundary may be artificial. Second, does the output of each piece give the next step enough information without leaking irrelevant context? If the next step needs the entire raw transcript, the decomposition is probably not buying much.</p>
+<p>The simplest useful decomposition is often a fixed chain: extract facts, validate facts, draft answer, check answer against facts. That structure creates deterministic inspection points. If fact extraction fails, fix extraction. If validation fails, block or escalate. If drafting fails, improve the prompt. If the final check fails, do not ship the answer.</p>
+<p>Dynamic decomposition has a different purpose. Use it when the subtask set cannot be known before seeing the input. A migration request that touches configuration, tests, documentation and CI may need different workers depending on the repository. A research task may need legal, technical and market subthreads for one question, and none of those for another. The orchestrator earns its keep only when that runtime judgement matters.</p>
+<h3>Reliability Arithmetic and Verification Gates</h3>
+<p>Decomposition also carries a reliability cost, and that cost is arithmetic rather than judgement. When stages fail independently, the chance of an end-to-end correct result is the product of the per-stage accuracies. Each stage added therefore multiplies the failure surface rather than adding to it.</p>
+<p><strong>Table 8-7. How stage count erodes end-to-end accuracy</strong></p>
+<table>
+<thead>
+<tr><th>Per-stage accuracy</th><th>2 stages</th><th>5 stages</th><th>10 stages</th></tr>
+</thead>
+<tbody>
+<tr><td>99 per cent</td><td>98 per cent</td><td>95 per cent</td><td>90 per cent</td></tr>
+<tr><td>95 per cent</td><td>90 per cent</td><td>77 per cent</td><td>60 per cent</td></tr>
+<tr><td>90 per cent</td><td>81 per cent</td><td>59 per cent</td><td>35 per cent</td></tr>
+</tbody>
+</table>
+<p>A chain of ten stages that are individually right 95 per cent of the time is right end to end only about 60 per cent of the time. Read the table the other way and it becomes a design tool. Given an end-to-end target and a stage count, the minimum accuracy each stage must reach is the target raised to the power of one over the number of stages, so a 95 per cent target across five stages needs roughly 99 per cent per stage. That per-stage figure is a budget, and the architect may spend it unevenly. Free-form generation is inherently less reliable than schema validation, so it can be allocated a larger share of the budget, provided the product still clears the target.</p>
+<p>The budget is also recoverable. A verification gate between stages turns the multiplication into something conditional: if a gate catches most of the errors a stage produces, that stage’s effective accuracy rises well above its raw rate. Gates run in increasing order of cost and judgement:</p>
+<ul>
+<li><strong>Schema validation</strong>: the output has the required shape and types</li>
+<li><strong>Deterministic assertion</strong>: a known invariant, range or business rule holds</li>
+<li><strong>Classifier screen</strong>: a lightweight model passes or fails the output</li>
+<li><strong>Evaluator model</strong>: a second model judges against an explicit rubric</li>
+<li><strong>Human review</strong>: reserved for the highest-consequence steps</li>
+</ul>
+<p>Choose the cheapest gate that can catch the error class in question. Where the output can be checked by machine, the check belongs in the agent’s tool set rather than in its prompt. As autonomous runs get longer, the agent has to establish correctness without a human watching each step, and a test it can execute or an assertion it can evaluate gives it ground truth that no amount of self-assessment provides. Prompts suggest; systems enforce.</p>
+<p>Some correctness has an adversarial dimension that no single pass captures. When the question is not only “does this work?” but “can it be broken?”, the reliable decomposition splits the task into opposed roles: one that produces or defends the artefact and one whose whole job is to refute it. A security review is the clearest case, but the shape recurs wherever a claim must survive challenge rather than merely look plausible.</p>
+<p>This is decomposition by opposition rather than by partition. It is what separates a genuine producer-and-critic pair from the evaluator-optimiser loop set out under <em>Choosing the Architecture Pattern</em>. The requirements are the same (a rubric, independent evidence, a stopping rule), but the critic’s role is defined as refutation and assigned to a separate call. A single agent asked to both generate and critique its own work carries the confirmation bias built into having produced the thing it is judging. That is why the separation, not the instruction to be sceptical, is what does the work.</p>
+<h2>Multi-Agent Design</h2>
+<p>Multi-agent architecture is useful when specialisation, isolation or parallelism provides a concrete benefit. A coordinator can keep the global goal, dispatch specialised workers and synthesise results. Workers can receive fresh context, narrow tools and specialised instructions, which reduces cross-contamination and keeps each worker focused.</p>
+<p>Before the topology, settle a distinction that many designs collapse: choosing the architectural pattern does not choose the mechanism that implements it. Deciding on parallelisation still leaves open whether the parallel work runs as workers delegated inside one conversation or as an orchestration driven from application code.</p>
+<p>The useful test is who holds the plan and where intermediate results accumulate. When the model decides what to delegate next, the plan lives in the conversation and every worker’s return lands in that context window, which suits a handful of workers. When the plan lives in code, intermediate results stay in program state and only the final answer reaches the model, which is what makes high fan-out possible at all.</p>
+<p>The failure this prevents is instructive. A design that pushes in-conversation delegation to large numbers of workers exhausts the context window, and the fix is to move the plan out of the conversation rather than to raise a token ceiling.</p>
+<p>The default topology is hub-and-spoke: the coordinator delegates and receives results, and workers do not chat freely with one another. This is the coordinator-subagent model of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>, now chosen rather than described. Free peer-to-peer communication sounds flexible, but it makes provenance, state and accountability harder to reason about. If two specialists must reconcile findings, the coordinator should make that reconciliation explicit.</p>
+<p>Use multiple agents when:</p>
+<ul>
+<li>The work naturally separates into independent areas of expertise</li>
+<li>Each worker benefits from a smaller context and narrower tool set</li>
+<li>Parallel execution reduces latency without sacrificing quality</li>
+<li>The coordinator can evaluate and reconcile outputs</li>
+</ul>
+<p>Avoid multiple agents when:</p>
+<ul>
+<li>A single prompt or workflow can do the job</li>
+<li>Workers need constant shared state</li>
+<li>The overhead of coordination exceeds the benefit</li>
+<li>The system has no way to evaluate conflicting outputs</li>
+</ul>
+<p>Context isolation is the strongest reason to use separate workers. A research worker can spend thousands of tokens reading one source family and return a 1,000-token distillation to the coordinator. A code worker can inspect a narrow part of a repository without filling the parent context with every file it read. The coordinator then sees compact, comparable outputs rather than raw search traces, logs or source files.</p>
+<p>That benefit disappears if every worker receives the full parent context and returns everything it saw. The Professional design keeps the assignment narrow, gives the worker only the tools it needs, asks for a structured return and makes the coordinator responsible for synthesis.</p>
+<p>How the coordinator combines worker output is itself a design choice, and it follows the decomposition established under <em>Decomposition</em>:</p>
+<ul>
+<li><strong>Map-reduce</strong> fans the same question out to workers over different partitions and then synthesises their summaries.</li>
+<li>A <strong>pipeline</strong> passes each worker’s output to the next as input, so the coordinator tracks progress without accumulating every intermediate result.</li>
+<li>An <strong>evaluator-optimiser</strong> pairing spreads the generate-and-critique loop across two workers, with the coordinator deciding whether to accept, retry with feedback or escalate.</li>
+<li><strong>Parallel fan-out</strong> issues several worker calls at once and merges the best subset.</li>
+</ul>
+<p>Each of those patterns implies a different context budget at the coordinator, and each level of the hierarchy needs its own iteration limit. Worst-case cost multiplies across levels, so an unbounded three-level tree can fan out into hundreds of calls from a single request.</p>
+<p>Two further distinctions decide the topology, and a third pattern is often confused with them.</p>
+<p><strong>Table 8-8. Multi-agent topologies</strong></p>
+<table>
+<thead>
+<tr><th>Topology</th><th>Who keeps control</th><th>Context isolation</th><th>Use when</th></tr>
+</thead>
+<tbody>
+<tr><td>Delegation</td><td>The parent spawns a worker, waits for a structured result and can retry, modify or aggregate</td><td>Yes: the worker runs on fresh context</td><td>The coordinator must synthesise several outputs or recover from a worker failure</td></tr>
+<tr><td>Handoff</td><td>Control transfers to a specialist with no return path</td><td>Yes: the specialist owns the rest of the conversation</td><td>A triage agent routes to a specialist that takes over the conversation</td></tr>
+<tr><td>Advisor tool (beta at the time of writing)</td><td>A single executing model consults a more capable advisor mid-generation</td><td>No: the advisor sees the executor’s whole transcript</td><td>Strategic course-correction on a long task, not decomposition into isolated sub-problems</td></tr>
+</tbody>
+</table>
+<p>The advisor tool is misfiled more often than the other two. Because it involves two models it looks like delegation, but it runs inside one conversation and provides no isolation at all.<a class="fnref" id="fnref13-11" href="#fn13-11"><sup>11</sup></a></p>
+<p>Multi-agent systems also need observability. A failed final answer should be traceable to the coordinator’s plan, each worker assignment, each worker’s sources or tools and the synthesis decision. Without those traces, debugging a multi-agent system becomes guesswork. That is why a simpler workflow usually wins when additional agents would make the system harder to test and operate.</p>
+<h2>Designing for Failure</h2>
+<p>The happy path is the easy part. A Professional architecture is judged on how it behaves when a stage breaks, and the distinction that matters is whether resilience was designed in or bolted on afterwards.</p>
+<p>Start with the model’s own signal. Every response carries a stop reason, and a robust handler dispatches on it rather than assuming every response is complete.</p>
+<p><strong>Table 8-9. Stop-reason dispatch</strong></p>
+<table>
+<thead>
+<tr><th>Stop reason</th><th>What it means</th><th>Required dispatch</th></tr>
+</thead>
+<tbody>
+<tr><td>Normal completion</td><td>The response is whole</td><td>Deliver the result</td></tr>
+<tr><td>Truncation</td><td>The output limit or the context window was hit, so the answer is partial</td><td>Continue or summarise; never ship it as if whole</td></tr>
+<tr><td>Tool use</td><td>The model has requested a tool</td><td>Run the tool and continue the agentic loop</td></tr>
+<tr><td>Server-tool pause</td><td>A server-side tool is mid-execution</td><td>Resume by sending the model’s own content back</td></tr>
+<tr><td>Refusal</td><td>A safety classifier declined the request</td><td>Route to a reformulated request or a fallback model</td></tr>
+<tr><td>Any other value</td><td>A stop reason added to the API later</td><td>Absorb it in a default branch rather than mis-handling it</td></tr>
+</tbody>
+</table>
+<p>Treating every response as a normal completion silently drops tool calls, truncations and refusals. The dispatch therefore needs a branch for each value and a default that absorbs any stop reason added later.<a class="fnref" id="fnref13-12" href="#fn13-12"><sup>12</sup></a></p>
+<p>Errors divide cleanly into two classes, and conflating them wastes budget.</p>
+<ul>
+<li><strong>Client faults</strong> — malformed requests, authentication and permission failures, payloads that exceed the size limit — need a correction or an authorised change before another attempt.</li>
+<li><strong>Transient faults</strong> are retry-eligible, with exponential backoff and jitter within the application budget, honouring any <code>retry-after</code> the API returns.</li>
+</ul>
+<p>Inspect the error details: a short-lived rate limit may clear after waiting, whereas an exhausted spend cap requires access to resume. Apply the replay-safety rule from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> before repeating a business operation whose outcome is uncertain; a timeout does not establish that a write never committed.</p>
+<p>Repeated overload should trip a circuit breaker that fails fast and serves a degraded response. That response might be a cached result, a queued batch job or a fallback down a model chain that trades quality for availability rather than failing outright. Hard-coding a single model turns any model-specific outage into a total outage.<a class="fnref" id="fnref13-13" href="#fn13-13"><sup>13</sup></a></p>
+<p>Refusals need separate handling because they do not look like failures. A safety refusal arrives as a successful response carrying a refusal stop reason, not as an error status, so monitoring built on error rates and failed-request counts never sees it. The architecture should emit an event for each refusal and each fallback-served response and alert on the divergence between the two. Without that, a system can drift into refusing a growing share of legitimate traffic while every dashboard stays green. Retrying the same request against the same model is pointless, since the same classifiers reach the same conclusion, so a refusal routes to a reformulated request or to a different model.<a class="fnref" id="fnref13-14" href="#fn13-14"><sup>14</sup></a></p>
+<p>Degradation should also reach beyond swapping models. The goal is to shed quality rather than availability, which usually means reducing feature scope:</p>
+<ul>
+<li>answering from the model alone when the retrieval layer is unavailable;</li>
+<li>collapsing a multi-agent flow to a single agent when a worker cannot be reached;</li>
+<li>dropping extended reasoning when the latency budget is at risk;</li>
+<li>moving work onto a queued batch path under sustained overload.</li>
+</ul>
+<p>Each of those is a deliberate reduced-capability mode with a defined trigger and a defined exit. The failure to avoid is silent degradation, where a system quietly serves its weakest mode indefinitely because nothing alerts when it stops running at full capability.</p>
+<p>Loop termination deserves the same rigour. A Professional agent stops on a real condition (convergence, a goal verified by a programmatic check, or an exhausted cost or time budget) with a hard iteration cap present only as a backstop. Two anti-patterns fail outright here: making an arbitrary iteration cap the primary stop mechanism, and parsing the model’s natural-language output to decide when the loop is done. Termination is a property of the system, not a suggestion the model may or may not follow.</p>
+<h2>Business Value Alignment</h2>
+<p>Architecture choices are justified by business value, not by preference. A design that improves accuracy by one point while doubling latency may be wrong for an interactive support agent and right for asynchronous legal review. A design that reduces cost by using a faster model may be right for triage and wrong for the final high-risk decision.</p>
+<p>That judgement applies across projects as well as within one. When an organisation holds several candidate use cases and can fund one, the first project is selected on measurable business value combined with feasible access to the data the task depends on and a risk boundary the organisation can carry. It is not selected on technical sophistication, the loudest stakeholder’s enthusiasm or whichever option ships fastest.</p>
+<h3>Value Pillars and the Dominant Constraint</h3>
+<p>Use the value pillar to decide the trade-off.</p>
+<p><strong>Table 8-10. Value pillars and their architectural implications</strong></p>
+<table>
+<thead>
+<tr><th>Value pillar</th><th>Architectural implication</th></tr>
+</thead>
+<tbody>
+<tr><td>Efficiency</td><td>Automate repeatable work; keep human review for exceptions</td></tr>
+<tr><td>Transformation</td><td>Redesign the workflow around new capabilities rather than wrapping the old process</td></tr>
+<tr><td>Productivity</td><td>Put Claude where it reduces high-friction knowledge or code work</td></tr>
+<tr><td>Cost</td><td>Route tasks by difficulty; cache stable context; avoid unnecessary autonomy</td></tr>
+<tr><td>Performance SLAs</td><td>Optimise p95 latency, streaming, retrieval depth and model tier for the user experience</td></tr>
+</tbody>
+</table>
+<p>The strongest framings make the value explicit: “Automate the routine cases end to end and send only exceptions to human review, cutting handling time while keeping the regulated decisions with a person.”</p>
+<p>Cost should be modelled rather than asserted. The figure that matters is the cost of a completed task, not the headline price of a token. A cheaper model that needs several attempts, or that produces work someone has to correct, can cost more per finished unit than a more capable model that succeeds first time. Three levers follow from modelling it that way:</p>
+<ul>
+<li><strong>Route by difficulty.</strong> A cheap classifier decides which tier each request needs, so the capable model is reserved for the requests that justify it.</li>
+<li><strong>Treat caching as capacity.</strong> Because cache reads largely do not consume input throughput allowance, a high hit rate raises the request volume a given limit will support: caching is a capacity decision as much as a cost one.</li>
+<li><strong>Size against peak.</strong> Throughput limits apply per minute, so a bursty workload will fail while its average utilisation still looks comfortable.</li>
+</ul>
+<p>Where a system serves multiple tenants, isolation and per-tenant budgeting belong in the architecture rather than in operations. Without them, one heavy tenant can consume the throughput every other tenant depends on. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a> and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> carry that detail.<a class="fnref" id="fnref13-15" href="#fn13-15"><sup>15</sup></a></p>
+<p>Business value also decides where not to optimise. If the system processes one hundred legal memos a month, shaving 300 milliseconds from latency may matter less than citation coverage and expert review. If the system handles one million classification requests a day, a small per-call cost difference dominates. If the system supports developers inside a repository, time to first useful plan may matter more than final prose polish.</p>
+<p>That is why a Professional design should state the dominant constraint. “Optimise cost” is incomplete; “optimise cost while maintaining 95 per cent routing accuracy and escalating ambiguous cases” is actionable. “Improve quality” is incomplete; “improve answer faithfulness on policy questions while keeping p95 latency below the support chat SLA” is a design target.</p>
+<p>When two pillars pull against each other (cost against a latency SLA, a frontier capability against its price), name both the dominant pillar the success metric maps to and the constraining pillar that bounds the solution. Then quantify the conflict as a delta: how many milliseconds, how many points of accuracy, how much cost per unit. The decision turns on the break-even, the point where improving one pillar costs more than the value it buys on the other. The resolution is usually a hybrid rather than a single global choice, splitting traffic by value in the way routing by difficulty does.</p>
+<p>Some of those trade-offs are settled by where the system runs. The access path to Claude, whether the first-party API or a cloud marketplace, is an architectural decision of the same kind as the managed-harness choice under <em>Choosing the Architecture Pattern</em>, not merely an operational one. The paths differ in feature availability, in cost levers such as batch processing and in the data-residency guarantees a regulated workload depends on. A design that assumes a feature the chosen platform does not offer, or that ignores a cheaper processing path for non-interactive work, has left value on the table before the first request. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a> and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> develop these choices in depth; the point for solution design is that platform selection belongs inside the architecture, not after it.<a class="fnref" id="fnref13-16" href="#fn13-16"><sup>16</sup></a></p>
+<p>Capture those choices in a short architecture decision record. The record should say what the business asked for, which pattern you chose, which alternatives you rejected, which metric decides success and which risk boundary must not move without review. That artefact is more than documentation. It prevents the implementation team from quietly replacing a bounded workflow with a general agent, or widening a tool surface because it made one demo easier.</p>
+<p>Decision records also make later optimisation safer. If the original decision says the dominant constraint is cost per completed case, a proposed model upgrade has to show that it improves completion enough to justify the new cost. If the dominant constraint is regulated accuracy, a latency optimisation cannot remove human review without a new risk decision. Architecture is easier to operate when the trade-off is written down.</p>
+<h2>Worked Example: A Support-Drafting Feasibility Case</h2>
+<p>The following original case uses synthetic data and illustrative USD rates, not an observed customer result or a vendor quote. A support team handles 1,000 comparable cases each month. Manual handling averages 12 minutes per case at a fully loaded rate of $30 per hour, so baseline handling cost is <code>1,000 × 12 / 60 × 30 = 6,000</code> dollars monthly. The objective is lower cost per acceptable completed case, with no weakening of access controls.</p>
+<p>The proposed workflow classifies and drafts in two model calls per case. For each call, 80 per cent of cases use 2,000 input tokens and 20 per cent use 10,000; each produces 500 output tokens. Assume illustrative uncached rates of $2 per million input tokens and $10 per million output tokens. Average input is 3,600 tokens per call, so two calls cost <code>2 × [(3,600 × 2 + 500 × 10) / 1,000,000] = 0.0244</code> dollars per case, or $24.40 monthly. No batch or cache saving is assumed. An extra retry or longer answer adds cost; count it if observed.</p>
+<p>The pilot assumption is four minutes of remaining human work per case, including checking and rework: $2,000 monthly. Add $500 for infrastructure and operations, giving $2,524.40 monthly operating cost and $3,475.60 in potential monthly benefit against the baseline. At $12,000 implementation cost, simple payback is about 3.45 months. This is a capacity-value calculation unless staffing spend actually falls or released time produces another valued outcome; it is not automatically cash saved.</p>
+<p>Before recommending a pilot, require at least 98 per cent acceptable completed cases on the agreed evaluation, no failed mandatory access-control checks and p95 end-to-end response time at or below 15 seconds. These are acceptance targets, not results inferred from the cost calculation. Use <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> to design the evidence and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a> to observe ongoing performance. The sponsor requires simple payback within six months.</p>
+<p>Two sensitivity checks change the decision. At only 100 cases monthly, manual cost is $600 while the proposed route costs $200 in human work, $2.44 in model calls and $500 in fixed operations: $702.44. It loses $102.44 monthly, so do not deploy on this cost case. At 1,000 cases but ten minutes of remaining human work, operating cost rises to $5,524.40; benefit falls to $475.60 and payback stretches to about 25.23 months, failing the sponsor’s limit. Technical feasibility, affordable operation and business benefit are three separate gates.</p>
+<p>Record volume, input mix, calls, rework and the owner of each assumption before spending the implementation budget. Simple payback omits financing, taxes and time value; it is a screening measure. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-stakeholder-lifecycle">Chapter 15</a> revisits these same assumptions after deployment rather than counting API activity as realised value.</p>
+<h2>Worked Example: A Competitive Intelligence Brief</h2>
+<p>The sections above take one decision each. A real design takes them in order, and each answer narrows the next. This example runs the whole path once, on the multi-agent research scenario, so the arc is visible end to end.</p>
+<p><strong>The request.</strong> A strategy team asks for “a tool that keeps us on top of what our competitors are shipping”. That is a business outcome, not a system. Translating it in the manner of Table 8-1 produces the questions that actually decide the architecture: which competitors, which sources count as authoritative, how current is current enough and what happens when two sources disagree. The team’s answers are eight named competitors, public sources only and a brief each Monday. The fourth answer is the load-bearing one: an analyst must be able to check any claim against its source before the brief is circulated.</p>
+<p>That last answer sets a non-goal that shapes everything downstream. The system does not decide what is true. It assembles sourced findings for a human who does. Anything that dissolves the link between a claim and its origin is therefore a defect, not a quality trade-off.</p>
+<p><strong>The pattern.</strong> Table 8-5 asks who decides the next step. The subtasks cannot be enumerated at design time, because what is worth investigating about a competitor depends on what the first pass turns up: a pricing change leads somewhere different from a leadership departure. That rules out a prompt chain and a fixed routing workflow. Table 8-6, asking the same question from the task-shape side, lands in the same place: dynamic subtasks, orchestrator-workers. Both views agree, so the choice is settled.</p>
+<p><strong>The decomposition.</strong> A coordinator plans the week’s investigation and dispatches one worker per competitor. Each worker has a fresh context, a scoped search and fetch toolset, and instructions to return findings with their sources attached rather than a prose summary. The coordinator then synthesises. The split is by competitor rather than by source type because a competitor is what an analyst reads about. A decomposition that cuts across the unit of consumption forces a reassembly step that adds a failure mode for nothing.</p>
+<p><strong>The multi-agent shape.</strong> Hub-and-spoke, and the constraint is worth stating as a rule rather than a default: workers do not talk to one another. Two workers may discover contradictory claims about the same partnership. They must not reconcile it between themselves, because whatever they agree on arrives at the coordinator with its provenance already collapsed. The contradiction is the finding. It goes up to the coordinator with both sources intact and reaches the brief as a flagged disagreement, which is exactly what the analyst needed to see. Averaging conflicting sourced findings is the trap this design exists to avoid.</p>
+<p>The plan lives in the conversation rather than in application code, which is affordable at eight workers and would not be at eight hundred. That is a decision with a stated ceiling, not a default, and the ceiling belongs in the design record.</p>
+<p><strong>Designing for failure.</strong> Weekly cadence and a human reader make this system unusually tolerant of degradation, and the design should spend that tolerance deliberately.</p>
+<p><strong>Table 8-11. Failure modes and designed responses</strong></p>
+<table>
+<thead>
+<tr><th>Failure</th><th>Designed response</th><th>Why not the obvious alternative</th></tr>
+</thead>
+<tbody>
+<tr><td>One competitor’s sources are unreachable</td><td>Ship the brief with that section marked “not covered this week”</td><td>Silently omitting the competitor lets a gap read as “nothing happened”</td></tr>
+<tr><td>A worker hits the output limit mid-findings</td><td>Continue from the truncation; never synthesise a partial return as though whole</td><td>A truncated finding list looks exactly like a complete one to the coordinator</td></tr>
+<tr><td>A source refuses or a fetch is blocked</td><td>Record the attempt and its outcome in the brief’s provenance</td><td>A dropped attempt is indistinguishable from a source that had nothing</td></tr>
+<tr><td>Sustained rate limiting across workers</td><td>Trip the circuit breaker, degrade to a queued batch path and publish late</td><td>Retrying immediately makes the limit worse for every other consumer</td></tr>
+<tr><td>The coordinator cannot reach any worker</td><td>Collapse to a single agent covering the two highest-priority competitors</td><td>Failing outright serves nothing, and a narrower brief still has value</td></tr>
+</tbody>
+</table>
+<p>Each of those is a reduced-capability mode with a defined trigger and a defined exit, and each is visible in the artefact the analyst reads. That visibility is the point. The failure this architecture most needs to avoid is not an outage but a brief that looks complete and is not.</p>
+<p><strong>Termination.</strong> The coordinator stops when every dispatched worker has returned or been marked unreachable, and when the week’s token budget is exhausted, whichever comes first. The iteration cap exists, but as a backstop behind those two conditions rather than as the mechanism. Nothing in the design reads the model’s prose to decide whether the research is finished.</p>
+<h2>Exam Judgement</h2>
+<p>The published guide describes a scenario-driven exam, and Professional Domain 1 scenarios turn on choosing the best architecture rather than listing the possible ones. Start by locating the requirement that rules out the tempting alternatives.</p>
+<p>If the steps are fixed, an agent is usually too much. If the steps depend on the input, a fixed chain may be too brittle. If context size is the issue, workers or progressive retrieval may solve a real problem. If the issue is a non-negotiable rule, neither a larger model nor a better prompt is the primary fix. If success criteria are missing, the right next step is often discovery or evaluation design, not implementation.</p>
+<p>That gives a reading order for the scenario itself:</p>
+<ol>
+<li>Identify the business outcome and risk.</li>
+<li>Decide whether Claude is needed.</li>
+<li>Choose the simplest pattern that can meet the outcome.</li>
+<li>Define task boundaries and evaluation points.</li>
+<li>Place deterministic enforcement around non-negotiable rules.</li>
+<li>Align model, context and human review with the dominant value pillar.</li>
+</ol>
+<p>The two lists in this chapter answer different questions and should not be confused. This one reads the scenario and settles on a candidate design. The escalation sequence under <em>Choosing the Architecture Pattern</em> is what step 3 runs when the simplest pattern turns out to fall short, and it is the one that demands evidence rather than intuition.</p>
+<p>Unsound designs tend to fall into a few recognisable traps, and naming the trap dismisses the design faster than reasoning from first principles each time.</p>
+<p><strong>Table 8-12. Solution-design errors to recognise</strong></p>
+<table>
+<thead>
+<tr><th>Tempting design</th><th>Why it fails</th></tr>
+</thead>
+<tbody>
+<tr><td>Add complexity a simpler pattern would avoid</td><td>The simpler tier was never shown to fall short</td></tr>
+<tr><td>Add controls around a capability that should be removed</td><td>Constrains the symptom while leaving the authority in place</td></tr>
+<tr><td>Patch a downstream symptom</td><td>The real fault sits earlier in the pipeline</td></tr>
+<tr><td>Add monitoring to a system the scenario already calls broken</td><td>Observation is not remediation</td></tr>
+<tr><td>Quote one stage’s accuracy as though it were the system’s</td><td>Independent stages multiply</td></tr>
+<tr><td>Escalate without evaluation evidence</td><td>“Demonstrably better” requires measurement, not intuition</td></tr>
+<tr><td>Conflate the choice of pattern with the choice of mechanism</td><td>They are two separate decisions</td></tr>
+<tr><td>Treat a refusal as an error</td><td>It is a successful response on a routine path</td></tr>
+<tr><td>Optimise the price of a token</td><td>The unit that matters is the cost of a completed task</td></tr>
+<tr><td>Bake volatile knowledge into a snapshot</td><td>A cached corpus or a trained-in fact is stale from the first change to the source</td></tr>
+<tr><td>Prompt harder at a structural failure</td><td>Dropped subtasks mean the call is overloaded, and decomposition is the fix</td></tr>
+</tbody>
+</table>
+<p>When two designs both work, the one with fewer moving parts, applied at the earliest wrong layer, is almost always the better engineering choice.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Solution design begins with a bounded business problem.</strong> Identify the user, desired outcome, authoritative inputs, success criteria and human responsibilities. A request for an agent is a proposed mechanism; discovery must establish which work the organisation actually needs completed.</li>
+<li><strong>Product, interface and delivery route are separate choices.</strong> Select the user-facing workflow, implementation interface and hosting route, then assign runtime ownership. Verify supported features, identity boundaries, data handling and operational responsibilities against the proposed deployment rather than relying on a product label.</li>
+<li><strong>Architecture spans input, processing, output and feedback.</strong> For each stage, name what enters, what transforms it, who may act and what evidence returns. Missing feedback makes improvement unmeasurable, while missing output controls can turn a plausible answer into an unauthorised action.</li>
+<li><strong>Use the simplest pattern that meets measured requirements.</strong> An augmented LLM, a predefined workflow and an autonomous agent solve different task shapes. Escalate complexity when evaluation demonstrates a shortfall and name the condition that would justify returning to a simpler design.</li>
+<li><strong>Decomposition follows dependencies and failure evidence.</strong> Define independently assessable pieces with explicit handoffs. Dropped subtasks can indicate overload, while one mishandled requirement may need clearer instructions; splitting every failure into more agents can preserve the original defect while adding coordination work.</li>
+<li><strong>Reliability must be assessed across the complete path.</strong> Under independence, stage success probabilities multiply. Treat that calculation as a model, then test correlated failures and recovery; an extra stage can reduce overall success even when it performs well alone.</li>
+<li><strong>Verification gates must check a defined property.</strong> Place checks where a failed stage could contaminate downstream work or trigger harm. Measure their detection and recovery behaviour; adding a verifier does not automatically restore reliability or make a mistaken input trustworthy.</li>
+<li><strong>Multi-agent designs need a concrete advantage.</strong> Specialisation, isolated context and parallel work can justify delegation. Account for coordination, token use, latency and incomplete handoffs; choose the architecture pattern separately from the runtime mechanism that implements its workers.</li>
+<li><strong>Failure handling belongs in the initial design.</strong> Dispatch on structured stop reasons, distinguish recoverable errors and preserve completed work. Bound retries and autonomy, disclose degraded service and use completion conditions that establish task state rather than an arbitrary iteration count.</li>
+<li><strong>Business value is measured per completed task.</strong> Include calls, input and output tokens, infrastructure, latency effects and remaining human effort. A lower token price can still produce a more expensive outcome if retries, review or rework increase elsewhere in the workflow.</li>
+<li><strong>Feasibility needs a baseline and sensitivity analysis.</strong> Compare operating benefit with implementation cost and payback, then vary volume and remaining review time. Preserve quality and latency constraints; a favourable estimate under one workload does not establish viability under another.</li>
+<li><strong>The recommendation must connect evidence to a decision.</strong> State the chosen pattern, rejected alternatives, accepted trade-offs and metric that would reopen the design. Keep assumptions visible so a worked example is not mistaken for measured production proof.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-models-prompting-context">Chapter 9</a> develops the model, prompt and context decisions within the architecture and the evidence needed to revise them.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A team asks for “an agent” to answer HR policy questions.</strong> What would you clarify before deciding whether it needs an agent, workflow or augmented LLM?</li>
+<li><strong>Name the four stages of an end-to-end Claude architecture and give one design decision at each stage.</strong></li>
+<li><strong>A proposed evaluator-optimiser loop has no rubric and no stopping rule.</strong> What failure modes does that create?</li>
+<li><strong>A team proposes replacing a single-call design with a multi-agent system because the current version “feels limited”.</strong> What evidence would you require before agreeing, and what would you insist they define before shipping the change?</li>
+<li><strong>An embedded maintenance portal requires tenant isolation and a complete application audit trail, and the organisation already buys AWS services.</strong> Recommend a product/interface approach, explain which alternatives do not yet satisfy the brief and list the evidence needed to choose a delivery route.</li>
+<li><strong>Why is hub-and-spoke coordination usually easier to govern than peer-to-peer worker communication?</strong></li>
+<li><strong>Why can worker context isolation improve a complex research system, and when does it become wasted overhead?</strong></li>
+<li><strong>When is an orchestrator-worker pattern a better fit than ordinary parallelisation?</strong></li>
+<li><strong>A six-stage pipeline must be right 95 per cent of the time end to end.</strong> Roughly what per-stage accuracy does that demand, and what would you change if one stage cannot reach it?</li>
+<li><strong>A design treats every model response as complete and stops its agentic loop at a fixed iteration cap.</strong> Which failure modes does this create, and what should replace each?</li>
+<li><strong>A support system’s error dashboards are clean, but users report that it increasingly declines reasonable requests.</strong> What is most likely happening, and what should the architecture emit to make it visible?</li>
+<li><strong>The support-drafting proposal uses the synthetic inputs in this chapter.</strong> Recompute monthly operating cost and payback, then explain why 100 cases per month or ten minutes of remaining human work changes the recommendation.</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn13-1">Anthropic’s test-development guidance describes defining success criteria before prompt iteration and using multidimensional evaluation. https://platform.claude.com/docs/en/test-and-evaluate/develop-tests <a class="back" href="#fnref13-1">↩︎</a></li>
+<li id="fn13-2">Claude Projects support project knowledge and instructions for related chats. https://support.claude.com/en/articles/9517075-what-are-projects <a class="back" href="#fnref13-2">↩︎</a></li>
+<li id="fn13-3">Anthropic describes Cowork as a work surface for tasks involving files and connected tools. https://claude.com/product/cowork <a class="back" href="#fnref13-3">↩︎</a></li>
+<li id="fn13-4">Anthropic describes Claude in Chrome for browser-based work; availability and controls depend on the supported setup. https://claude.com/claude-in-chrome <a class="back" href="#fnref13-4">↩︎</a></li>
+<li id="fn13-5">Anthropic describes Claude for Microsoft 365 and its application integrations. https://claude.com/claude-for-microsoft-365 <a class="back" href="#fnref13-5">↩︎</a></li>
+<li id="fn13-6">Anthropic distinguishes API client SDKs, the Agent SDK runtime and hosted Managed Agents. https://platform.claude.com/docs/en/cli-sdks-libraries/overview <a class="back" href="#fnref13-6">↩︎</a></li>
+<li id="fn13-7">Anthropic’s feature matrix identifies route operators and per-feature availability. https://platform.claude.com/docs/en/build-with-claude/overview <a class="back" href="#fnref13-7">↩︎</a></li>
+<li id="fn13-8">Anthropic’s contextual-retrieval guidance sets the threshold below which a knowledge base is better included directly in the prompt, with caching, than served through a retrieval pipeline. https://www.anthropic.com/news/contextual-retrieval <a class="back" href="#fnref13-8">↩︎</a></li>
+<li id="fn13-9">Anthropic’s “Building effective agents” engineering guidance describes augmented LLMs, workflows and agents, and recommends adding complexity only when it improves measured outcomes. https://www.anthropic.com/engineering/building-effective-agents <a class="back" href="#fnref13-9">↩︎</a></li>
+<li id="fn13-10">Anthropic’s managed-agents documentation describes the session and sandbox model, and the data-retention reference records which arrangements the managed harness is eligible for. https://platform.claude.com/docs/en/managed-agents/overview <a class="back" href="#fnref13-10">↩︎</a></li>
+<li id="fn13-11">Anthropic’s advisor-tool documentation describes a single request in which an executing model consults a more capable advisor that sees the executor’s transcript. https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool <a class="back" href="#fnref13-11">↩︎</a></li>
+<li id="fn13-12">Anthropic’s guidance on handling stop reasons describes the full set of stop-reason values and the dispatch each requires. https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons <a class="back" href="#fnref13-12">↩︎</a></li>
+<li id="fn13-13">Anthropic’s API error and rate-limit reference classifies errors as retriable or non-retriable and documents exponential backoff and the <code>retry-after</code> header. https://platform.claude.com/docs/en/api/errors <a class="back" href="#fnref13-13">↩︎</a></li>
+<li id="fn13-14">Anthropic’s refusals-and-fallback documentation describes the refusal stop reason returned on a successful response and the options for serving the request on another model. https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback <a class="back" href="#fnref13-14">↩︎</a></li>
+<li id="fn13-15">Anthropic’s rate-limit reference documents the per-minute limit structure and the treatment of cache-read tokens against input throughput. https://platform.claude.com/docs/en/api/rate-limits <a class="back" href="#fnref13-15">↩︎</a></li>
+<li id="fn13-16">Anthropic’s features overview documents which capabilities are available across the API and the cloud-marketplace deployment paths. https://platform.claude.com/docs/en/build-with-claude/overview <a class="back" href="#fnref13-16">↩︎</a></li>
+</ol></section>
+
+</body></html>

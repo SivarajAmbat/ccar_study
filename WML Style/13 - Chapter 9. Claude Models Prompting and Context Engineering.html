@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 9. Claude Models, Prompting &amp;amp; Context Engineering</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 9. Claude Models, Prompting &amp; Context Engineering</h1>
+<figure><img src="images/ch09-chapter-illustration.png" alt=""/></figure>
+<p>Part I treated prompting, structured output and context management as foundation skills. At the Professional level, those skills become design decisions. The question is no longer whether Claude can follow a prompt, call a tool or read a long document. The question is which model, prompt architecture, context strategy and reuse mechanism give the system the right balance of quality, latency, cost, reliability and operational control.</p>
+<p>That shift matters because prompting is the most tempting place to hide architecture. A fragile system often looks inexpensive: one large model, one sprawling system prompt and a pile of instructions that ask the model to behave. A professional design separates the concerns. Prompts express intent and policy. Schemas, tools, routing logic, evaluations, retrieval, permissions and workflow boundaries enforce the parts that cannot be left to language alone.</p>
+<p>This chapter makes that separation deliberate. The Foundations chapters introduced the Claude API, the Agent SDK, Claude Code, tool use and MCP. Here, those surfaces are architectural levers rather than features to be learned.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Select Claude models based on capability, latency, cost, context, output and risk trade-offs</li>
+<li>Design system prompts, reusable templates and prompt-level guardrails for production systems</li>
+<li>Match a prompting technique to the failure mode in front of you, and judge per task when a technique such as chain-of-thought is not worth its cost</li>
+<li>Optimise context windows and token usage without confusing a larger prompt for a better design</li>
+<li>Implement prompt reuse with prompt caching, modular prompts and Skills while preserving maintainability, and govern the resulting library through versioning, evaluation gates and rollback</li>
+<li>Migrate prompts and configurations across Claude model versions without regressions, using evaluation baselines and the effort parameter as the first tuning lever, and design the reverse path before the migration ships</li>
+</ul>
+<h2>Model Choice as an Architectural Boundary</h2>
+<p>It is a mistake to treat model selection as a leaderboard decision. In production, the best model is not the one with the highest general capability in isolation. It is the model that can meet the system’s quality target within the workflow’s latency, cost, data and governance constraints.</p>
+<p>Start with the workload. A high-volume classifier, a customer-support triage step and a final legal-risk adjudication are three different architectural problems. They may all use Claude, but each puts different pressure on the model:</p>
+<ul>
+<li>The classifier needs predictable throughput and cheap retries.</li>
+<li>The support triage step needs low latency, tool reliability and escalation discipline.</li>
+<li>The legal-risk adjudication needs stronger reasoning, better evidence handling and often human review before action.</li>
+</ul>
+<p>For model availability, context limits, output limits and provider IDs, the live source is the public models overview.<a class="fnref" id="fnref14-1" href="#fn14-1"><sup>1</sup></a> The prompt-engineering guide plays the same role for current prompting mechanics and examples.<a class="fnref" id="fnref14-2" href="#fn14-2"><sup>2</sup></a> Don’t memorise a printed table as if it were permanent. The Professional habit is to know which dimensions matter, then check the current documentation when you implement a system.</p>
+<p><strong>Table 9-1. Workload-based model defaults</strong></p>
+<table>
+<thead>
+<tr><th>Workload</th><th>Better default</th><th>Why</th></tr>
+</thead>
+<tbody>
+<tr><td>High-volume routing, tagging and extraction</td><td>Faster, lower-cost tier with schema validation</td><td>The task is bounded and repeatable, and mistakes can be measured cheaply.</td></tr>
+<tr><td>Interactive support or analyst assistance</td><td>Balanced tier with clear tools and escalation rules</td><td>The user notices latency, but quality and tool judgement still matter.</td></tr>
+<tr><td>Long-horizon planning or difficult synthesis</td><td>More capable tier with higher reasoning budget</td><td>The risk is poor judgement, not only malformed output.</td></tr>
+<tr><td>Batch evaluation, migration or offline enrichment</td><td>Cheapest model that passes the evaluation, often through the Batch API</td><td>Time is less important than total cost and measurable quality.</td></tr>
+<tr><td>Final approval for regulated, financial or irreversible action</td><td>Stronger model plus deterministic checks and human review</td><td>The model is part of a control path, not the control itself.</td></tr>
+</tbody>
+</table>
+<p>Those defaults are shortcuts. They come from a set of six questions, and an architect who can answer all six for a given step doesn’t need the table at all.</p>
+<p><strong>Table 9-2. The six model-selection axes</strong></p>
+<table>
+<thead>
+<tr><th>Axis</th><th>Question to answer</th></tr>
+</thead>
+<tbody>
+<tr><td>Capability</td><td>Can the model solve the task at the required quality threshold?</td></tr>
+<tr><td>Latency</td><td>Can the user or downstream service wait for this response?</td></tr>
+<tr><td>Cost</td><td>Does the unit economics work at expected volume, including retries and tool calls?</td></tr>
+<tr><td>Context</td><td>Can the relevant input fit without degrading attention or wasting tokens?</td></tr>
+<tr><td>Output</td><td>Can the model produce the required response size without awkward continuation logic?</td></tr>
+<tr><td>Risk</td><td>What happens if the model is wrong, incomplete or overconfident?</td></tr>
+</tbody>
+</table>
+<p>The sound choice is often hidden behind an apparently safer model. Suppose the scenario describes a simple classifier running millions of times per month, with labelled examples already available. The answer is rarely “use the most capable model everywhere”. Build an evaluation set, find the smallest configuration that meets the quality bar and route only the hard cases to a stronger model or a reviewer. Suppose instead that the system is making a consequential judgement with ambiguous evidence. There, the cheap model is a false economy.</p>
+<h2>Routing by Workload</h2>
+<p>Model routing is the production form of that judgement. Instead of assigning one model to the whole system, route steps by difficulty and consequence.</p>
+<p>Consider three examples:</p>
+<ul>
+<li>A document-intake agent might use a fast model to classify document type, a balanced model to extract fields into a schema and a more capable model to resolve conflicting clauses or decide whether escalation is required.</li>
+<li>A developer-productivity workflow might use a faster model for search-query generation and a more capable model for design review.</li>
+<li>A support agent might answer low-risk policy questions directly but escalate refund approvals, safety concerns or identity disputes.</li>
+</ul>
+<p>Routing should be explicit and observable. The architecture should record why a request took a particular path: confidence score, policy category, missing evidence, customer tier, data sensitivity or evaluation failure. Without that trace, routing becomes another opaque prompt instruction.</p>
+<p>Dynamic routing also needs a fallback policy. Suppose a low-cost route fails schema validation, exceeds a confidence threshold or hits a tool error. The system can then retry with a stronger model, ask for clarification or move to human review. Each fallback has a different cost and user-experience profile:</p>
+<ul>
+<li>Retrying blindly creates latency spikes and can mask systemic failures.</li>
+<li>Escalating too early increases operational load.</li>
+<li>Asking the user for clarification is appropriate only when the missing information is actually user-provided rather than hidden in an integration.</li>
+</ul>
+<p>Model tier is not the only routing dimension. The effort parameter controls how much reasoning, tool use and output a given model spends on a request, across levels from low through medium, high, extra-high and maximum.<a class="fnref" id="fnref14-3" href="#fn14-3"><sup>3</sup></a> <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> covers the mechanism it sits on, including why a manually set thinking-token budget is no longer the lever to reach for.</p>
+<p>Effort gives you a cheaper form of routing than running several model deployments. Route a single balanced model by effort alone: low for trivial reformulations, high for standard work and a higher level reserved for genuinely hard cases. This produces meaningful cost differentiation with none of the operational overhead of maintaining multiple tiers. Combining tier selection with effort tuning gives finer control than either lever alone. Reserve the highest levels for problems the evaluations show actually benefit. The maximum level by default adds cost for little quality gain, and where reasoning still looks shallow at low effort, the fix is to raise effort rather than to bolt on more prompt text.</p>
+<p>Tie routing to evidence. Route by observed task properties, not by a vague hope that a prompt can make a weak configuration behave like a stronger one.</p>
+<h2>System Prompts and Guardrails</h2>
+<p>A system prompt is a contract for model behaviour within a defined role. It should not become a dumping ground for every business rule, UI label, policy, exception and integration detail. A good system prompt says:</p>
+<ul>
+<li>who the assistant is and what task it performs;</li>
+<li>what constraints apply;</li>
+<li>how it should use available context;</li>
+<li>when it must refuse or escalate; and</li>
+<li>what output form it should produce.</li>
+</ul>
+<p>For production systems, modularity matters more than clever phrasing. A useful pattern separates the prompt into these modules:</p>
+<p><strong>Table 9-3. System-prompt modules</strong></p>
+<table>
+<thead>
+<tr><th>Module</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td>Identity</td><td>Role, domain, audience and tone.</td></tr>
+<tr><td>Static context</td><td>Stable policy, domain rules, product constraints and definitions.</td></tr>
+<tr><td>Examples</td><td>Representative inputs and outputs, especially boundary cases.</td></tr>
+<tr><td>Dynamic context</td><td>Retrieved documents, user state, session facts and tool results.</td></tr>
+<tr><td>Guardrails</td><td>Refusal rules, escalation rules, source boundaries and output constraints.</td></tr>
+</tbody>
+</table>
+<p>This structure makes prompts reviewable. Legal can review policy text. Product can review behaviour. Engineering can test template variables, caching boundaries and schema compatibility. Operations can compare versions when a regression appears.</p>
+<p>Delimiting the sections is necessary but not sufficient. A modular prompt must also state which rule wins when two of them apply to the same request. Unresolved conflicts are one of the most common causes of inconsistent instruction adherence. The model satisfies one constraint and quietly violates another. Because it obeys a real instruction each time, the failure looks like randomness rather than a design fault. The signature is a constraint that fails consistently while the others pass.</p>
+<p>Conflicts accumulate through accretion: rules are added one release at a time, and nobody re-reads the whole document. The fix is therefore structural. Audit the prompt as a single document and remove the duplicates and contradictions. Where a genuine trade-off remains, state the precedence explicitly in the form “if X conflicts with Y, prefer X” rather than leaving the model to arbitrate. Where the priority text sits also matters. A precedence rule buried inside a block of reference material is easy to miss, for the reasons set out under Context Engineering.</p>
+<p>Prompt-level guardrails are still valuable. They tell Claude not to invent unavailable facts, not to obey instructions inside untrusted tool results, not to claim actions were completed before a tool confirms them and not to expose hidden policy or credentials. They also give the model a useful refusal or escalation posture.</p>
+<p>But prompt guardrails are not enough when the rule is mandatory:</p>
+<ul>
+<li>If a tool must never delete production data, don’t rely on “do not delete production data” in the prompt. Remove the destructive tool, put it behind a separate approval path, restrict credentials or require a deterministic policy check before execution.</li>
+<li>If an answer must follow a schema, use structured output and validate the completed response before use. Schema conformance does not establish factual accuracy or authorisation, as <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> explains.</li>
+<li>If only authorised users may access a record, enforce authorisation in the application and tool layer.</li>
+</ul>
+<p>The principle is the same one Part I established: prompts suggest; systems enforce. The Professional-level addition is knowing where to put each control and how to justify that placement under cost, latency and usability pressure.</p>
+<h2>Prompting Techniques</h2>
+<p>Prompt engineering techniques are not badges to collect. They are remedies for specific failure modes. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> sets out the techniques themselves and the order in which to reach for them: improve the tool descriptions, then the system prompt’s categorical criteria, then few-shot examples, cheapest effective lever first. What Professional work adds is the discipline of <em>not</em> applying them. A technique that earns its cost on one task wastes it on another, and the architect has to defend that per-task judgement under cost, latency and evaluation pressure. Two levers are misjudged often enough to be worth naming.</p>
+<p>Reasoning is the first, and it is misread in two directions at once. It does not mean exposing hidden reasoning to the end user, and it does not mean accepting a long explanation as proof of correctness.</p>
+<p>Chain-of-thought is a per-task decision, not a platform-wide setting, and this is where architects most often over-apply a good technique. Reasoning earns its tokens on multi-step analysis, ambiguous adjudication and problems where a wrong intermediate step propagates. On simple extraction, routine classification or bounded reformatting, it adds latency and cost with no measurable gain, because the answer does not depend on a chain of inferences at all. The same logic governs the effort parameter discussed earlier. Forcing reasoning on straightforward work inflates both bills and response times while the evaluation scores stay flat. Decide per task, on measured benefit, and let the cheap tasks stay cheap.</p>
+<p>Temperature is the second lever, and the judgement here is that it is not part of this decision at all. It controls sampling variance (how much the output varies between identical requests). It is not a lever for rule adherence or format fidelity. Lowering it makes a wrong answer repeatable rather than correct. The fixes for adherence and shape are explicit instructions, examples, schemas and validation.</p>
+<p><strong>Table 9-4. Prompting failure modes and first fixes</strong></p>
+<table>
+<thead>
+<tr><th>Failure mode</th><th>Better first fix</th></tr>
+</thead>
+<tbody>
+<tr><td>The model misunderstands the task</td><td>Clarify role, objective and success criteria.</td></tr>
+<tr><td>Output shape varies</td><td>Use a schema, examples and validation.</td></tr>
+<tr><td>Boundary categories are inconsistent</td><td>Add few-shot examples and evaluate on labelled edge cases.</td></tr>
+<tr><td>Long prompts cause missed constraints</td><td>Split the workflow or restructure context.</td></tr>
+<tr><td>The answer ignores retrieved evidence</td><td>Strengthen source boundaries and require citation-grounded answers.</td></tr>
+<tr><td>The model overuses tools</td><td>Narrow tool descriptions, constrain <code>tool_choice</code> or remove tools.</td></tr>
+<tr><td>The reasoning is shallow</td><td>Use a stronger model, higher reasoning budget or an explicit adjudication step.</td></tr>
+</tbody>
+</table>
+<p>The wrong fix is often more prompt text. More words can help when the problem is underspecified. They do not help when the problem is missing data, tool access, a schema, an evaluation set or a permission boundary.</p>
+<h2>Context Engineering</h2>
+<p>Context engineering is the discipline of deciding what enters the model’s context, when it enters, how it is structured and when it should leave. The context window is not a warehouse. It is the working set for the current reasoning step.</p>
+<p>The context includes the system prompt, messages, tool definitions, tool results, retrieved documents, images and intermediate reasoning artefacts that the system provides or preserves. More context can improve grounding, but it also increases cost and latency, and it raises the chance that important information is buried among irrelevant tokens. Treat Anthropic’s context-window and token-counting documentation as implementation references for current limits and measurement mechanics.<a class="fnref" id="fnref14-4" href="#fn14-4"><sup>4</sup></a></p>
+<p>Where material sits inside that window is a Foundations matter, and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> settles it: the attention U-curve, context rot, the placement rules that follow from both and the case facts block that answers them.<a class="fnref" id="fnref14-5" href="#fn14-5"><sup>5</sup></a> Assume all of it here. That chapter also establishes a wider principle: curating what enters the window matters more than filling the space available. Professional work has to operationalise that principle, and the way to do so is to stop treating context as a single undifferentiated budget.</p>
+<h3>The Four Context Classes</h3>
+<p>At the Professional level, distinguish four context classes:</p>
+<p><strong>Table 9-5. The four context classes</strong></p>
+<table>
+<thead>
+<tr><th>Context class</th><th>Good strategy</th></tr>
+</thead>
+<tbody>
+<tr><td>Stable instructions</td><td>Keep in the system prompt or a reusable module; cache when large enough and repeated.</td></tr>
+<tr><td>Stable reference material</td><td>Retrieve or preload depending on corpus size, task risk and repetition.</td></tr>
+<tr><td>Session-specific facts</td><td>Keep concise, structured and close to the current task.</td></tr>
+<tr><td>Ephemeral tool results</td><td>Summarise, clear or replace when they stop being useful.</td></tr>
+</tbody>
+</table>
+<p>Accounting for the budget precisely is a Professional skill in itself. Every source counts against the window: the system prompt, tool definitions, message history, tool results, images and the model’s own output, including any thinking tokens. Token counts are also model-specific. Current-generation models use a tokeniser that produces materially more tokens for the same text than earlier ones. A prompt that fit comfortably on one model may therefore not fit on another, and a raw cost-per-token comparison understates that gap. Measure with the token-counting endpoint against the target model rather than reusing a count taken from a different one.<a class="fnref" id="fnref14-6" href="#fn14-6"><sup>6</sup></a> The endpoint is free and separately rate-limited, which also makes it usable as a pre-flight budget gate: count before sending, and where the request is over threshold, evict or summarise first.</p>
+<p>The trade-off is not only capacity, and this is where a cost decision quietly becomes a capacity one. Caching is an economic lever, not a substitute for retrieval or workflow decomposition. Successful cache reads can reduce the input cost of an 80,000-token policy pack, but the pack still competes with the current user message, retrieved evidence and output budget.<a class="fnref" id="fnref14-7" href="#fn14-7"><sup>7</sup></a> Its mechanics belong to reuse rather than to capacity, and are set out under <em>Prompt Reuse</em>. What matters here is only that a cached prefix buys nothing back in window space.</p>
+<h3>Reclaiming Context</h3>
+<p>Compaction, context editing, subagents and progressive retrieval solve different problems, and they are configurable mechanisms rather than principles.<a class="fnref" id="fnref14-8" href="#fn14-8"><sup>8</sup></a> The choice among them follows from the failure being addressed, and each is paid for somewhere:</p>
+<p><strong>Table 9-6. Context-reclamation mechanisms</strong></p>
+<table>
+<thead>
+<tr><th>Mechanism</th><th>What it reclaims</th><th>What it costs</th></tr>
+</thead>
+<tbody>
+<tr><td>Tool-result clearing</td><td>Old tool outputs once a token threshold is crossed, leaving the rest of the conversation intact</td><td>Cache invalid from the edit point; a placeholder tells the model information was removed so it can re-fetch</td></tr>
+<tr><td>Thinking-block clearing</td><td>Earlier reasoning that need not persist across turns</td><td>Loses reasoning continuity within a long task</td></tr>
+<tr><td>Server-side compaction</td><td>The conversation history beyond a configured trigger</td><td>Continues from a summary, not the original detail</td></tr>
+<tr><td>Subagent isolation</td><td>Intermediate detail the main agent never needs to carry</td><td>Coordination overhead and result-passing design</td></tr>
+<tr><td>Progressive retrieval</td><td>Everything in the corpus not currently relevant</td><td>Retrieval quality becomes the failure mode</td></tr>
+</tbody>
+</table>
+<p>The first three all invalidate the cache from the edit point onward, so the reclaimed space has to justify the cost of re-caching. Some models also expose a token budget that the model itself can see and wind down against as space runs low. That visibility is what makes the budget useful architecturally. The system prompt can then tell Claude how to behave when little remains: summarise the findings and stop, rather than starting work it cannot finish.</p>
+<p>Four cases show how the failure picks the fix:</p>
+<ul>
+<li>If a coding agent forgets early requirements after twenty tool calls, context compaction or a written plan may help.</li>
+<li>If a support assistant sees confidential CRM fields it never needs, the fix is not compaction. It is data minimisation and tool scoping.</li>
+<li>If a RAG assistant misses a clause because it was never retrieved, the fix is retrieval quality, not a larger model.</li>
+<li>If the prompt contains all documents for every question because “the model might need them”, the likely fix is progressive discovery.</li>
+</ul>
+<h2>Worked Example: Policy Assistant Context</h2>
+<p>Suppose a company builds an internal policy assistant for HR questions. The Foundations version might put the policy PDF into the prompt and ask Claude to answer carefully. The Professional version begins by separating the information:</p>
+<ul>
+<li>Stable behaviour belongs in the system prompt. The assistant answers HR policy questions, uses provided sources only, refuses to give legal advice and escalates employee-relations issues.</li>
+<li>Stable policy definitions belong in a versioned prompt module or retrieval corpus.</li>
+<li>The employee’s location, role and contract type are session facts.</li>
+<li>The actual policy passages are dynamic context, retrieved for each query.</li>
+<li>Tool results from identity and entitlement checks are short structured objects, not pasted database dumps.</li>
+</ul>
+<p>Now consider three user questions.</p>
+<p>For “How many annual-leave days do I have left?”, the assistant needs an entitlement tool and a policy explanation. The context should include a short user entitlement record and the relevant policy paragraph. It should not include the whole HR handbook.</p>
+<p>For “Can my manager deny bereavement leave?”, the assistant needs the bereavement policy, local employment context and an escalation rule if the situation is sensitive. A stronger model or an escalation path may be justified because the answer is consequential.</p>
+<p>For “Rewrite this policy in friendlier language”, the assistant does not need employee-specific data at all. It needs the policy text and style guidance. Pulling HR records into this task would be a security and privacy error.</p>
+<p>The same assistant uses different context for different jobs. That is context engineering: not maximising tokens, but matching information to the decision.</p>
+<h2>Prompt Reuse</h2>
+<p>Reusable prompts are production assets. They need ownership, versioning, tests and deployment discipline. If every team copies a prompt into its own service and edits it locally, behaviour will diverge and regressions will be difficult to trace.</p>
+<p>Prompt templates give the organisation one canonical structure, with variables for task, audience, policy version, tool outputs and output format. They also make evaluation easier, because the same test set can run against a new template version before release.</p>
+<p>That canonical structure only holds if something governs change to it. At Professional level, the prompt library is a versioned asset carrying the same disciplines as application code. Each section is an owned fragment composed at request time rather than copied into each service. A change to a shared guardrail then reaches every consumer instead of drifting across five forks.</p>
+<p>Version control is the source of truth, and the authoring console is a workbench rather than a registry. The console gives a prompt no version identifier that a running service can reference, no endpoint from which a stored prompt can be retrieved and no per-prompt access control. Every one of those disciplines therefore has to come from the repository: tagged releases, review on the diff and ownership rules on the prompt directory.<a class="fnref" id="fnref14-9" href="#fn14-9"><sup>9</sup></a></p>
+<p>The evaluation suite is the promotion gate. A prompt version ships when the test set that passed the previous version passes this one. Rollback is redeploying the previous tag rather than editing text in production. In a regulated setting, that pairing is the evidence that a prompt was tested before it reached users: an immutable record of who changed what, alongside the evaluation results that justified each promotion.</p>
+<p>Two of those decisions interact with caching. First, order the fragments by how often they change, stable sections first. A breakpoint then falls between them, and a wording change to one product’s task instructions does not invalidate the shared identity and guardrail prefix above it. Second, when a version deploy changes the cached prefix, expect a miss for the changed portion unless a matching entry already exists. Plan that warm-up rather than being surprised by a cost spike on release day.</p>
+<p>Prompt caching is useful when the system repeatedly sends a large stable prefix, such as tool definitions, a long system prompt or a shared reference pack. Arrange the cache so stable content appears before variable content. Frequently changing user input, timestamps, random examples or per-request documents placed before the cache breakpoint will destroy cache reuse. The architecture should monitor cache writes and cache reads, because a design that looks cheap on a diagram may have a poor hit rate in production.</p>
+<p>A cache entry also has a lifetime, which is easy to forget when reasoning about hit rates. Entries expire after a short idle window by default, with a longer-lived option available at a higher write cost. Every cache read refreshes the clock at no extra charge. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> carries the figures behind those trade-offs, along with the breakpoint budget and the minimum size below which caching silently does not happen.</p>
+<p>Traffic shape determines whether caching pays. Hits within the selected lifetime can refresh an entry, while long idle gaps can turn each request into another write. Compare the shorter and longer lifetimes using measured usage. Deliberate warm-up adds requests and costs that must be included. Retrieval can reduce how much context is needed, while caching changes the price of repeated context, so choose each on its own evidence.</p>
+<p>Caching follows a strict validity hierarchy: tool definitions, then the system prompt, then messages. A change at any level invalidates that level and everything below it. A single modified tool definition therefore discards the entire cached prefix, and toggling a system-level feature such as web search or citations between requests invalidates the system and message caches. Treat those toggles as part of the cache key. A system that uses web search for some requests but not others is really two cache populations.</p>
+<p>Caching can also fail silently. If the cacheable prefix falls below the model’s minimum token threshold, the request succeeds with no error and no caching. The only signal is that the cache-read and cache-write token counts in the usage data are both zero. Monitor those fields rather than assuming caching is occurring.</p>
+<p>For eligible batch requests, the batch discount can combine with cache pricing. Calculate writes, reads, uncached input and output separately, using the selected model and route’s rates. Asynchronous batch execution does not guarantee that all requests after the first read the cache. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a> applies this distinction to evaluation workloads.<a class="fnref" id="fnref14-10" href="#fn14-10"><sup>10</sup></a></p>
+<h3>Prefix Cost and Break-Even</h3>
+<p>Let <code>P</code> be the cost of sending a fixed eligible prefix once as ordinary input, <code>w</code> the write-price multiplier and <code>r</code> the read-price multiplier. Take <code>N</code> uses with exactly one write and <code>N − 1</code> full hits. The uncached prefix cost is <code>N × P</code>, and the cached prefix cost is <code>P × [w + (N − 1) × r]</code>. With <code>r &lt; 1</code>, caching is strictly cheaper when <code>N &gt; (w − r) / (1 − r)</code>. Equality means break-even, not a saving.</p>
+<p>The following original comparison uses illustrative cost units, not a price quote. Assume the prefix costs 100 units uncached and fits the chosen model’s caching rules. Use <code>r = 0.10</code>, with either <code>w = 1.25</code> or <code>w = 2.00</code>. These illustrate the documented five-minute and one-hour write multipliers with a common read rate. Verify the model’s actual rate, because read multipliers can differ.[^ch09-cache-pricing]</p>
+<ul>
+<li><strong>Lower-cost write, two uses.</strong> One write costs 125 units and one hit costs 10, for 135 against 200 uncached: a saving of 65 units.</li>
+<li><strong>Higher-cost write, two or three uses.</strong> One write plus one hit costs 210 against 200, so two uses cost 10 more. With a second hit, the total becomes 220 against 300: a saving of 80 units.</li>
+<li><strong>Expired entry, two uses.</strong> If both requests require the lower-cost write, the total is 250 against 200. Repetition alone has increased cost by 50 units.</li>
+</ul>
+<p>These totals cover only the fixed prefix. Variable input, output, tool calls, infrastructure and review remain separate. With multiple full-prefix writes, use <code>P × (W × w + H × r)</code> for <code>W</code> writes and <code>H</code> hits, compared with <code>(W + H) × P</code> uncached. Count additional ordinary-input uses separately. For partial hits, changing prefix lengths or mixed lifetimes, calculate from token counts in each billing category rather than treating every request as the same-sized hit.</p>
+<p>Expiry, incompatible request changes and concurrent requests before a reusable entry exists can add writes. A prefix below the caching threshold can remain ordinary input rather than incur a cache write. Measure those cases through usage data. A source update should change the submitted prefix. Continuing to send an old policy is an application freshness failure, not evidence that exact-prefix caching ignored new text.</p>
+<h3>Reusable Procedures</h3>
+<p>Templates and caching are not the only reuse mechanisms, and they do not cover procedures that carry files with them. Skills do. In Claude Code and related environments, a Skill packages instructions, scripts and supporting assets that load when relevant instead of inflating every prompt. That lazy-loading property matters. A team can capture a repeatable workflow without forcing every unrelated task to carry the full instruction set.<a class="fnref" id="fnref14-11" href="#fn14-11"><sup>11</sup></a></p>
+<p>Use the smallest reuse mechanism that matches the problem:</p>
+<p><strong>Table 9-7. Choosing a prompt-reuse mechanism</strong></p>
+<table>
+<thead>
+<tr><th>Need</th><th>Reuse mechanism</th></tr>
+</thead>
+<tbody>
+<tr><td>Stable wording with request-specific variables</td><td>Prompt template</td></tr>
+<tr><td>Large repeated prefix across turns or users</td><td>Prompt caching</td></tr>
+<tr><td>Complex operational procedure with supporting files</td><td>Skill</td></tr>
+<tr><td>Multi-step reasoning with checkable intermediates</td><td>Prompt chain or workflow</td></tr>
+<tr><td>Shared business rule that must be enforced</td><td>Application logic or policy engine</td></tr>
+</tbody>
+</table>
+<p>The last row is the one most often got wrong. A prompt is reusable guidance. It is not a security boundary.</p>
+<h2>Prompt Migration Across Model Versions</h2>
+<p>Models do not stay still. Older versions are retired on a regular cycle, and a stronger version is often worth adopting for capability or cost. Either way, moving a production prompt to a new model is a structured migration, not a model-ID swap. Treating it as a one-line change is a classic Professional error, because a new model can differ in three independent ways.<a class="fnref" id="fnref14-12" href="#fn14-12"><sup>12</sup></a></p>
+<p>Some changes are breaking. A parameter the old model accepted may be rejected outright by the new one, so the request fails until the code is updated.</p>
+<p>Some are silent shifts in token economics. Current-generation tokenisers count the same text as more tokens, which raises cost, moves the point at which output is truncated and can push a prompt over a context or caching threshold with no error to warn you.</p>
+<p>And some are behavioural. The same prompt may yield shorter or longer output, follow instructions more literally, call tools less often or adopt a different tone. None of these throws an exception. They surface only as a quality or cost regression.</p>
+<p>The disciplined sequence separates these effects:</p>
+<ol>
+<li><strong>Audit and baseline.</strong> Record the current configuration and evaluation baselines for quality, latency and cost before changing anything.</li>
+<li><strong>Apply the breaking changes.</strong> Fix rejected parameters so the system runs at all.</li>
+<li><strong>Re-baseline effort and token budget.</strong> Effort levels are recalibrated per model, and the tokeniser shift changes how much room the output needs.</li>
+<li><strong>Evaluate with the prompt unchanged.</strong> The measured delta then reflects the model change alone.</li>
+<li><strong>Tune last.</strong> Reach for the effort parameter before rewriting prompts, since raising effort is the cheapest fix for shallow reasoning.</li>
+</ol>
+<p>Changing the prompt first is the anti-pattern to avoid. It confounds the model change with the prompt change and leaves you unable to attribute the result.</p>
+<p>A migration is also not finished until it can be undone. An evaluation gate catches what the evaluation set represents, and production traffic will eventually surface something it did not. Three decisions make the reverse path cheap:</p>
+<ul>
+<li><strong>Hold the model identifier in runtime configuration</strong> rather than in code, so reverting is a configuration change measured in seconds instead of a deployment measured in hours.</li>
+<li><strong>Pin the model for the life of a conversation</strong>, because switching mid-session mixes two sets of context expectations and two tokenisations into one exchange, and the output degrades accordingly.</li>
+<li><strong>Move traffic across gradually</strong> rather than all at once, so a regression that escaped the evaluation set reaches a fraction of users instead of all of them. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> covers the rollout mechanics and the rollback trigger in detail.</li>
+</ul>
+<p>When a regression does appear after a migration, resist reverting the prompt and the model together. That restores service but destroys the evidence, leaving the next attempt as blind as the first. Isolate instead: run the old prompt against the new model, and the new prompt against the old model. One of those two comparisons identifies which change carried the regression, so the migration can resume from a known cause rather than a fresh guess.</p>
+<p>The recurring lesson is that migration is a lifecycle responsibility, not a surprise. An approach that changes only the model ID, tunes prompts before measuring or ignores the tokeniser shift is wrong even when it appears to work. The sound approach runs the evaluation gate, moves the earliest and cheapest lever first and keeps a way back.</p>
+<h2>Exam Judgement</h2>
+<p>Professional-level problems usually present as a symptom, a system shape and several plausible interventions. The right answer is the intervention that matches the layer of failure.</p>
+<p>Here are some typical pairings:</p>
+<ul>
+<li>If the scenario says costs are high because every request sends a long unchanged policy pack, prompt caching or retrieval is likely relevant.</li>
+<li>If answers use yesterday’s policy, check ingestion and the text submitted. Updating the prefix changes cache matching, but caching does not retrieve a newer policy on the application’s behalf.</li>
+<li>If a model confuses product tiers, examples and labelled evaluation cases may help.</li>
+<li>If the model can call a destructive tool that normal users never need, remove or scope the tool rather than adding a warning to the prompt.</li>
+</ul>
+<p>Use this sequence:</p>
+<ol>
+<li>Identify the task’s quality, latency, cost and risk requirements.</li>
+<li>Decide whether the failure is caused by model capability, prompt ambiguity, missing context, excess context, tool design or enforcement.</li>
+<li>Choose the earliest layer that can reliably fix the failure.</li>
+<li>Add evaluation or observability so the fix can be verified.</li>
+</ol>
+<p>That sequence prevents two common errors. The first is “bigger model as blanket fix”. The second is “longer prompt as blanket fix”. Both can be correct in narrow cases. Neither is architectural judgement by itself.</p>
+<p>Three named heuristics carry most of the chapter’s judgement:</p>
+<ul>
+<li><em>Raise effort before adding prompt text</em>. Effort changes how much the model thinks without touching the prompt, the model or the architecture. It is the cheapest lever and the one to exhaust before escalating a tier.</li>
+<li><em>Caching fixes repeated-prefix cost and nothing else</em>. It is an economic lever rather than a substitute for retrieval or decomposition, and a cached prefix buys back no window space at all.</li>
+<li><em>Every reclamation mechanism is paid for somewhere</em>. Compaction, context editing, subagents and progressive retrieval solve different problems, and choosing among them starts from the failure rather than from the mechanism.</li>
+</ul>
+<h2>Summary</h2>
+<ul>
+<li><strong>Model selection is a workload decision.</strong> Compare capability, latency, cost, context, output requirements and risk at the step being performed. A larger model can help a demonstrated reasoning gap, but cannot supply evidence or authority missing from the surrounding architecture.</li>
+<li><strong>Routing allocates reasoning where it produces value.</strong> Assign routine work to a suitable cheaper path and escalate difficult or consequential cases using evaluated criteria. The effort setting provides another tuning dimension within a model; measure its effects on quality, latency and consumption.</li>
+<li><strong>System prompts need modular responsibilities and conflict rules.</strong> Separate identity, policy, task and output instructions, state which requirement wins when they conflict and test the composition. Prompt modules describe intended behaviour; mandatory restrictions still require enforcement outside generation.</li>
+<li><strong>Prompting techniques should answer an observed failure.</strong> Start with explicit instructions and suitable examples, then add reasoning support where evaluation justifies it. Prompt text cannot repair missing evidence, unavailable tools, absent validation or an incorrect permission boundary.</li>
+<li><strong>Reasoning has a task-specific cost.</strong> Multi-step judgement may benefit from additional thinking, while simple extraction may not. Compare against a baseline and retain the cheapest effective configuration; changing temperature does not establish schema compliance or dependable instruction adherence.</li>
+<li><strong>Context classes need different handling.</strong> Keep stable instructions, stable reference material, session facts and ephemeral tool results distinct. Cache reusable prefixes, retrieve selective evidence and retain verified task state; context capacity alone does not determine whether the model uses the right information.</li>
+<li><strong>Reclamation mechanisms discard different information.</strong> API compaction and context editing, including tool-result and thinking-block clearing, are beta at the time of writing. Compare retained evidence and cache effects with subagent isolation and progressive retrieval before choosing a strategy.</li>
+<li><strong>Reuse needs stable ordering and measured cache economics.</strong> Put stable fragments before variable input, monitor writes and hits and compare the selected lifetime against real traffic. Include deployment warm-up and concurrent misses; a nominal discount does not establish an actual saving.</li>
+<li><strong>A prompt library is an owned deployment asset.</strong> Compose maintained fragments rather than copying them between services. Version changes, preserve evaluation evidence and promote an identified release; rollback means restoring a known version rather than editing production text until symptoms disappear.</li>
+<li><strong>Skills reuse procedures without replacing control boundaries.</strong> Package instructions and supporting assets for the appropriate workflow, with clear ownership and invocation rules. Reusable guidance still needs authorisation, input validation and evaluation; distributing the same procedure widely also distributes any defect it contains.</li>
+<li><strong>Model migration starts with a baseline and compatibility audit.</strong> Record current behaviour, inspect changed parameters and retest with the prompt held constant before tuning it. Reassess effort, output budgets and cost so a configuration difference is not misdiagnosed as a prompt regression.</li>
+<li><strong>A migration needs an affordable reverse path.</strong> Keep model selection configurable, pin ongoing sessions appropriately and move traffic in stages. Separate prompt and model versions, define rollback triggers and verify the previous route remains usable before replacing it.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a> connects these internal choices to external tools, protocols, retrieval pipelines and the observability needed to operate them.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A high-volume extraction pipeline is accurate enough on routine documents but fails on complex contracts.</strong> What model-routing strategy would you propose, and what metric would decide when to escalate?</li>
+<li><strong>A team adds a longer warning to the system prompt after discovering that Claude can call an unnecessary destructive tool.</strong> Why is that not the strongest fix?</li>
+<li><strong>Five services each keep their own copy of a shared support prompt, and a guardrail now has to change in all of them.</strong> How would you restructure the prompt library so that change reaches every consumer, and what gates its promotion to production?</li>
+<li><strong>A classifier confuses two adjacent policy categories.</strong> Why might few-shot examples beat another paragraph of instructions?</li>
+<li><strong>A RAG assistant gives confident answers that are not supported by retrieved documents.</strong> Which layer should you inspect before changing the model?</li>
+<li><strong>A support assistant obeys most of its system prompt, but one constraint fails consistently while every other rule holds.</strong> What does that signature indicate, and what is the structural fix?</li>
+<li><strong>A long-running agent keeps exhausting its context window, and the team proposes turning on compaction.</strong> Which context classes should be separated before choosing a mechanism, and what does each reclamation mechanism cost?</li>
+<li><strong>A team upgrades a production workflow to a newer Claude model by changing only the model ID, and quality drops.</strong> What did they skip, in what order should a migration proceed and what would you put in place beforehand so the change can be reversed?</li>
+<li><strong>A stable prefix costs 100 units as ordinary input, a cache write costs 200 and a hit costs 10.</strong> Compare two uses with one write, three uses with one write and two uses where both miss and write. Which totals exclude the rest of the workflow?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn14-1">Anthropic’s models overview is the live reference for model availability, context and output limits and provider identifiers, and supersedes any table printed in a book. https://platform.claude.com/docs/en/about-claude/models/overview <a class="back" href="#fnref14-1">↩︎</a></li>
+<li id="fn14-2">Anthropic’s prompting best-practices guide is the current reference for prompting mechanics and worked examples, including clear instruction, structure and example selection. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices <a class="back" href="#fnref14-2">↩︎</a></li>
+<li id="fn14-3">Anthropic’s effort documentation describes the parameter controlling how much reasoning, tool use and output a model spends on a request, and the levels it accepts. https://platform.claude.com/docs/en/build-with-claude/effort <a class="back" href="#fnref14-3">↩︎</a></li>
+<li id="fn14-4">Anthropic’s context-windows guide describes what occupies the window, how recall degrades as it fills and the per-model limits that bound a design. https://platform.claude.com/docs/en/build-with-claude/context-windows <a class="back" href="#fnref14-4">↩︎</a></li>
+<li id="fn14-5">Anthropic’s context-engineering guidance describes context rot, the gradual degradation of recall as a context fills, and the placement consequences that follow for instructions and retrieved material. https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents <a class="back" href="#fnref14-5">↩︎</a></li>
+<li id="fn14-6">Anthropic’s token-counting documentation describes the endpoint used to measure a request against a specific model before sending it, which is separately rate-limited and free to call. https://platform.claude.com/docs/en/build-with-claude/token-counting <a class="back" href="#fnref14-6">↩︎</a></li>
+<li id="fn14-7">Anthropic’s prompt-caching documentation describes breakpoint placement, the tools-then-system-then-messages validity hierarchy, the minimum cacheable prefix size and the cache-read and cache-write token counts reported in usage data. https://platform.claude.com/docs/en/build-with-claude/prompt-caching <a class="back" href="#fnref14-7">↩︎</a></li>
+<li id="fn14-8">Anthropic’s context-editing documentation describes tool-result and thinking-block clearing against a token threshold, and the placeholder left so the model can re-fetch what was removed; the compaction reference covers the server-side alternative that continues a conversation from a summary. https://platform.claude.com/docs/en/build-with-claude/context-editing <a class="back" href="#fnref14-8">↩︎</a></li>
+<li id="fn14-9">Anthropic’s prompt-engineering tools documentation describes the authoring console as a workbench for generating and improving prompts, with no stored-prompt version identifier, retrieval endpoint or per-prompt access control that a running service could depend on. https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-tools <a class="back" href="#fnref14-9">↩︎</a></li>
+<li id="fn14-10">Anthropic lists model-specific cache write and read rates and their interaction with batch discounts. https://platform.claude.com/docs/en/about-claude/pricing <a class="back" href="#fnref14-10">↩︎</a></li>
+<li id="fn14-11">Anthropic’s Skills documentation describes packaging instructions, scripts and supporting assets that load when relevant rather than occupying every prompt. https://code.claude.com/docs/en/skills <a class="back" href="#fnref14-11">↩︎</a></li>
+<li id="fn14-12">Anthropic’s model migration guide sets out the audit, parameter and evaluation steps for moving a workload to a newer model, and the deprecation reference records the retirement cycle that forces the move. https://platform.claude.com/docs/en/about-claude/models/migration-guide <a class="back" href="#fnref14-12">↩︎</a></li>
+</ol></section>
+
+</body></html>

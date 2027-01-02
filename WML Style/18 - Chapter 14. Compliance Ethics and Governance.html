@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 14. Compliance, Ethics &amp;amp; Governance</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 14. Compliance, Ethics &amp; Governance</h1>
+<figure><img src="images/ch14-chapter-illustration.png" alt=""/></figure>
+<p>Controls that work are not the same as controls an organisation can stand behind. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> built the control path. This chapter answers to the people who must be satisfied by it: regulators whose regimes attach to the data, users entitled to fair treatment, auditors who need evidence and the owners without whom every control decays quietly.</p>
+<p>The Professional distinction is that none of these is a document exercise. A compliance regime attaches because of a fact about the data flow, not because a provider claims a certification. Fairness is a measurement, not an intention. And a control with no named owner is a claim rather than a control.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Determine which regulatory regimes attach to a Claude system by testing each on its own terms rather than by relying on a provider’s certification</li>
+<li>Translate applicable GDPR, HIPAA and FedRAMP requirements into deployment controls and evidence</li>
+<li>Distinguish what a HIPAA-enabled organisation enforces from what Zero Data Retention leaves to the application layer</li>
+<li>Address ethical AI considerations including bias, fairness, transparency and accountability, and measure them on the slices that matter</li>
+<li>Produce a control register connecting obligations and applicability to controls, owners, evidence and revalidation triggers</li>
+<li>Keep controls alive through scheduled review, change authority and named ownership rather than institutional memory</li>
+<li>State residual risk explicitly, with the controls that reduce it and the signal that would reopen the decision</li>
+</ul>
+<h2>Compliance Boundaries</h2>
+<p>Compliance depends on the deployed system and its processing purposes. Legal obligations, organisational policy, contractual commitments and certification are different kinds of requirements or evidence. A signed agreement establishes responsibilities; a test result can show that a configured control operates — neither substitutes for the other. Anthropic’s published data-processing addendum describes the customer as controller and Anthropic as processor for Customer Personal Data. Confirm the agreement and roles for the actual supply chain rather than extending that description to every cloud route or processing purpose.<a class="fnref" id="fnref19-1" href="#fn19-1"><sup>1</sup></a></p>
+<p>For Claude systems, start by mapping data:</p>
+<p><strong>Table 14-1. Compliance data-mapping questions</strong></p>
+<table>
+<thead>
+<tr><th>Question</th><th>Why it matters</th></tr>
+</thead>
+<tbody>
+<tr><td>What data enters Claude?</td><td>Determines privacy, retention and regulatory obligations.</td></tr>
+<tr><td>Which feature processes it?</td><td>Some features may have different eligibility or retention posture.</td></tr>
+<tr><td>Where is the workload hosted?</td><td>Cloud platform and region affect control responsibility.</td></tr>
+<tr><td>Who can access logs and transcripts?</td><td>Auditability and data-minimisation obligations.</td></tr>
+<tr><td>What must be deleted, exported or retained?</td><td>GDPR, enterprise compliance and incident response.</td></tr>
+<tr><td>Is PHI, government data or sensitive personal data involved?</td><td>HIPAA, FedRAMP and sector-specific controls may apply.</td></tr>
+</tbody>
+</table>
+<h3>What Brings a Regime Into Scope</h3>
+<p>That mapping establishes what the data is. A prior question decides which rules reach it at all, and it is easy to skip because the answer feels obvious until it is wrong. Each regime attaches on its own test, and none of those tests is simply that the data looks sensitive.</p>
+<p><strong>Table 14-2. What brings each regime into scope</strong></p>
+<table>
+<thead>
+<tr><th>Regime</th><th>What triggers it</th></tr>
+</thead>
+<tbody>
+<tr><td>EU GDPR</td><td>Personal-data processing within material scope and Article 3 territorial scope: establishment-related processing, relevant offering or monitoring of people in the Union, or the public-international-law limb.</td></tr>
+<tr><td>HIPAA</td><td>A covered entity or business associate handling PHI in a regulated capacity; provider status depends on electronic transactions covered by HHS standards, not merely electronic health records.</td></tr>
+<tr><td>FedRAMP</td><td>An agency use case for a cloud service within the programme’s scope, subject to its exclusions; federal use alone is not the complete test.</td></tr>
+</tbody>
+</table>
+<p>For EU GDPR, Article 2 establishes material scope and Article 3 establishes territorial scope. Article 3(2) concerns people who are in the Union and processing related to offering them goods or services or monitoring their behaviour there. Nationality is not the test.<a class="fnref" id="fnref19-2" href="#fn19-2"><sup>2</sup></a></p>
+<p>An overseas business is not excluded simply because its product is free: payment is not required under the offering limb. But a globally accessible website and an incidental EU user do not by themselves establish that the business envisages offering services to people in the Union. Record evidence of targeting and any behavioural monitoring rather than inferring scope from accessibility alone. Recital 23 explains that distinction.[^ch14-scope]</p>
+<p>HIPAA applicability requires both the relevant regulated relationship and information within scope. Covered entities include health plans, clearinghouses and healthcare providers conducting specified electronic transactions. A business associate performs covered functions or services involving PHI for a covered entity; the applicable agreement and safeguards must cover that relationship. Health-related data outside HIPAA can still fall under other privacy rules.<a class="fnref" id="fnref19-3" href="#fn19-3"><sup>3</sup></a></p>
+<p>The tests are independent. One service can have EU consumer processing, a US hospital integration and an agency deployment with different applicable duties. Document applicability per data flow. Separate routes may help enforce those differences, but multiple regimes do not automatically require one route per regime.</p>
+<p>Scope analysis must also record exclusions and other applicable law. The absence of an EU establishment does not settle Article 3(2), and Article 3(3) covers places where Member State law applies through public international law. Distinguish EU GDPR from UK and other privacy regimes. An organisation may adopt stricter global privacy policies; label that choice as policy rather than presenting it as a statutory duty.</p>
+<h3>Provider Arrangements, Eligibility and Residency</h3>
+<p>Review provider capabilities against the signed arrangement and feature eligibility before admitting regulated data.<a class="fnref" id="fnref19-4" href="#fn19-4"><sup>4</sup></a> Keep five questions separate:</p>
+<ul>
+<li>Whether data may be used for training</li>
+<li>How long each store retains it</li>
+<li>Where processing occurs</li>
+<li>What logging persists</li>
+<li>Which entities and features the contract covers</li>
+</ul>
+<p>A no-training commitment does not establish zero retention, and neither establishes a lawful basis for processing.</p>
+<p>For the first-party API, HIPAA readiness requires the applicable business associate agreement (BAA) and organisation configuration. The documentation describes errors for non-eligible features but explicitly exempts some client-side tools from blocking; accepted calls do not extend contractual coverage to external services. With ZDR, using a non-eligible feature can place that data under its feature-specific retention policy. Validate admissible features in the application, including external tool paths, instead of treating a successful response as proof of coverage.[^ch14-retention]</p>
+<p>HIPAA enablement is organisation-scoped and cannot be disabled by an administrator. If ordinary workloads need excluded features, isolate them from PHI routes and evaluate separate organisations. Keep PHI out of cached schema definitions, including property names, enumerated values and patterns. Generic schemas should describe the shape, while eligible message content carries patient-specific values.[^ch14-retention]</p>
+<p>Those paragraphs describe one boundary from two sides. The distinction worth holding is which controls the arrangement enforces and which it leaves to the application, because a design that assumes the first covers the second is where regulated data escapes.</p>
+<p><strong>Table 14-3. What the arrangement enforces and what it leaves to the application</strong></p>
+<table>
+<thead>
+<tr><th>Enforced by the arrangement</th><th>Left to the application</th></tr>
+</thead>
+<tbody>
+<tr><td>HIPAA enablement is organisation-scoped and cannot be disabled by an administrator</td><td>Isolating workloads that need excluded features from PHI routes, and evaluating separate organisations for them</td></tr>
+<tr><td>Non-eligible features are rejected with documented errors</td><td>The client-side tools the documentation explicitly exempts from blocking</td></tr>
+<tr><td>Retention for an eligible feature follows the signed arrangement</td><td>Under ZDR, a non-eligible feature can place that data under its own feature-specific retention policy</td></tr>
+<tr><td>Coverage extends to the entities and features the contract names</td><td>External tool paths, which an accepted call does not bring inside that coverage</td></tr>
+<tr><td>Eligible message content may carry patient-specific values</td><td>Keeping PHI out of cached schema definitions: property names, enumerated values and patterns</td></tr>
+</tbody>
+</table>
+<p>Residency needs a separate map of inference, storage, endpoint processing and downstream systems. Anthropic documents inference geography and workspace geography as distinct controls. A setting for inference does not establish the location of logs, retrieval stores or external tools. Check the route’s available geographies against the actual requirement; a regional cloud name alone proves neither end-to-end residency nor GDPR compliance.<a class="fnref" id="fnref19-5" href="#fn19-5"><sup>5</sup></a></p>
+<p>Enforce permitted geographies at the configured policy boundary and retain evidence of the configuration and observed routing. Response usage metadata can help verify reported inference geography, but it is not evidence for every store or international transfer. Revalidate the map when a route, feature or logging destination changes.[^ch14-residency]</p>
+<h3>Lawful Basis, Certification and Automated Decisions</h3>
+<p>EU GDPR design begins with purposes and a valid Article 6 basis for each processing activity. Special-category data also requires an applicable Article 9 condition; explicit consent is one possibility, not the only one. Contract necessity and legitimate interests require their respective tests. Recruitment, support or analytics labels do not automatically supply a basis. Record the assessment with the privacy owner before implementing a workflow.<a class="fnref" id="fnref19-6" href="#fn19-6"><sup>6</sup></a></p>
+<p>For a federal deployment, confirm the agency’s scope determination and the exact cloud service offering, impact level and boundary. A US inference setting supplies no FedRAMP assessment. Reusing an assessed cloud service can supply inherited controls, but the application retains customer responsibilities and the agency retains its authorisation duties. Check that the selected model, features and integrations are inside the assessed offering rather than assuming that a platform brand covers them all.<a class="fnref" id="fnref19-7" href="#fn19-7"><sup>7</sup></a></p>
+<p>Choose a lawful basis because the processing meets its conditions, not because its implementation is cheapest. Where consent is the basis, build purpose-specific records and withdrawal handling. Article 7 requires withdrawal to be as easy as giving consent and preserves the lawfulness of processing before withdrawal. Assess whether continued retention has another valid legal ground and whether erasure is required. Do not silently relabel the same processing to evade withdrawal.[^ch14-lawful-basis]</p>
+<p>GDPR certification mechanisms do exist under Article 42. Certification applies to its assessed scope and does not remove controller or processor responsibility. Inspect the scheme, covered processing and validity of the evidence. A certificate, a data-processing agreement and a no-training commitment each answer a different question; none establishes blanket compliance for the application.<a class="fnref" id="fnref19-8" href="#fn19-8"><sup>8</sup></a></p>
+<p>Article 22 concerns decisions based solely on automated processing that have legal or similarly significant effects. It is not a universal requirement for a person to review every AI-assisted output before it takes effect. The article identifies exceptions for contractual necessity, authorisation by law and explicit consent. For the contractual and consent exceptions, Article 22(3) requires safeguards including rights to human intervention, to express a view and to contest the decision. The statutory exception requires suitable safeguards in the authorising law. Article 22(4) further restricts special-category data.<a class="fnref" id="fnref19-9" href="#fn19-9"><sup>9</sup></a></p>
+<p>A pre-action human decision can be an appropriate organisational control, but it must be substantive if relied on to avoid solely automated decision-making. Give the reviewer evidence, authority and time to change the outcome. Articles 13–15 require meaningful information about the logic, significance and envisaged consequences in the relevant automated-decision cases. A generated rationale alone is not proof of that explanation. Record the actual inputs, applicable rules and decision path, and assess whether Article 35 requires a data-protection impact assessment.[^ch14-automated-decisions]</p>
+<h3>Minimisation at the Boundary</h3>
+<p>Data minimisation deserves treatment as an architectural technique rather than as a compliance line item. One technique is redacting or pseudonymising personal data <em>before</em> it crosses a system boundary — to a third-party processor, to another jurisdiction, into a retrieval index, into a log — and retaining only what the stated purpose actually requires. For suitable workloads, this becomes a pre-processing stage:</p>
+<ol>
+<li>Detect personal data in the input.</li>
+<li>Replace it with reversible tokens held in a registry the third party never sees.</li>
+<li>Call the model on the tokenised text.</li>
+<li>Restore the real values in the response before it reaches the user.</li>
+</ol>
+<p>The boundary determines the technique. Retrieval can supply only relevant fields or chunks. If the task requires identifiable information, document necessity and the safeguards that cover the transfer. Reversible tokens are pseudonymisation, not automatic anonymisation: the re-identification registry remains sensitive, and tokenised records can still be personal data. A contract alone does not establish that every field is necessary.<a class="fnref" id="fnref19-10" href="#fn19-10"><sup>10</sup></a></p>
+<p>The near-miss alternatives are worth naming, because each is a real control that answers a different question. Sorting them by what they change shows why only one of them reduces the exposure.</p>
+<p><strong>Table 14-4. Minimisation and its near misses</strong></p>
+<table>
+<thead>
+<tr><th>Control</th><th>What it changes</th><th>What it leaves exposed</th></tr>
+</thead>
+<tbody>
+<tr><td>Privacy notice</td><td>What the data subject was told</td><td>The transfer itself; the same payload still leaves</td></tr>
+<tr><td>Encryption</td><td>Protection in transit and at rest</td><td>The processing at the destination, which is where the exposure lives</td></tr>
+<tr><td>Shorter retention</td><td>How long the exposure lasts</td><td>What left the boundary in the first place</td></tr>
+<tr><td>Minimisation</td><td>The payload itself</td><td>Only what the stated purpose actually requires</td></tr>
+</tbody>
+</table>
+<p>Only minimisation changes the payload.</p>
+<p>The common error is to reason that a compliant model provider makes the application compliant. Compliance obligations do not stop at the provider boundary. The retrieval index, logs, caches, analytics, human-review queue, MCP server, cloud region and support tooling are part of the system. A near-identical trap swaps the provider for the cloud: running on compliant infrastructure does not import a model provider’s controls. A workload on Bedrock signs a business associate agreement with the cloud provider, not with Anthropic, and does not inherit Anthropic’s zero-retention arrangement or Compliance API. “It runs on AWS” is not “it is covered by Anthropic’s controls”.</p>
+<h2>Worked Example: One Field, Seven Stores</h2>
+<p>The abstraction is easier to hold once a single value is followed through a real system. Take a claims assistant and one field: the claimant’s date of birth, arriving in a submitted document.</p>
+<ol>
+<li><strong>Ingestion.</strong> The document is parsed. If the parser writes the extracted text to a processing log for debugging, the date of birth is now in a log store. That store is rarely in anyone’s data map and often carries the longest retention in the system.</li>
+<li><strong>Vector index.</strong> The text is chunked and embedded, so the date of birth is in the vector index. Without provenance tags, finding all entries for this claimant becomes harder and may require rebuilding or inspecting the index.</li>
+<li><strong>The model call.</strong> It is sent in the message body, where its use must be necessary and covered by the selected arrangement.</li>
+</ol>
+<p>Then the derived copies begin:</p>
+<ol start="4">
+<li><strong>Compiled grammar.</strong> If the extraction schema pins the expected value with a <code>const</code> or a <code>pattern</code> built from the claimant’s record — a tempting way to make extraction validate itself — the value is also in a compiled grammar. That grammar is cached separately and does not receive that protection.</li>
+<li><strong>Review queue.</strong> The proposed decision crosses the approval threshold, so the case enters the review queue.</li>
+<li><strong>Evaluation set.</strong> The reviewer’s override is captured as a labelled case, so it enters the evaluation set.</li>
+<li><strong>Observability pipeline.</strong> Monitoring samples a share of sessions for full-payload capture, so with some probability it is in the observability pipeline as well.</li>
+</ol>
+<figure><img src="images/ch14-compliance-ethics-governance-fig-1.png" alt="On the left, one box: the claimant’s date of birth in a submitted document. Three arrows fan from it to three rows of stores. The first row, labelled chosen with this data in mind, holds one store: the message body of the model call. The second, labelled a deliberate design decision, holds one: the review queue. The third, labelled arrived through unrelated engineering decisions, holds five: a processing log, a vector index, a compiled grammar cache, an evaluation set and an observability pipeline."/><figcaption>Figure 9. One field, seven stores</figcaption></figure>
+<p>One field, one request, seven stores. Only one of them was chosen with this data in mind. Five of the rest arrived through engineering decisions that had nothing to do with compliance: a debug log, an index without provenance tags, a schema constraint, an evaluation corpus and a sampled trace.</p>
+<p>That trace is what the mapping questions in Table 14-1 are for, and it is why the answers have to be traced rather than assumed. It also explains the shape of every control in this section:</p>
+<ul>
+<li>Minimisation is what stops the date of birth reaching the stores that never needed it.</li>
+<li>Provenance tagging at ingestion is what makes the index answerable later.</li>
+<li>Keeping sensitive values out of schema constraints is what keeps the field inside the protected surface.</li>
+<li>An erasure process must find all relevant copies and assess any retention exception, including stores discovered after the original design.</li>
+</ul>
+<h2>Rights, Erasure and the Shape of the Answer</h2>
+<p>Data-subject rights need distinct fulfilment paths and applicability tests. Access, rectification, erasure, restriction, portability and objection do not all require the same response. Portability has Article 20 conditions. Restriction may require retaining data while limiting its use. An objection requires assessment under Article 21, with a specific stop rule for direct marketing. Use the relevant application and provider mechanisms, including correction where supported, and verify the result across affected stores. No single deletion endpoint fulfils every right.<a class="fnref" id="fnref19-11" href="#fn19-11"><sup>11</sup></a></p>
+<p>Erasure in particular exposes a design decision made long before the request arrives. If a user invokes a deletion right, can the organisation find every retained transcript, evaluation copy, exported review item and derived log entry that falls under the deletion process? A production system scatters personal data across stores it does not always think of — conversation history, API request logs, a retrieval vector store, observability pipelines — and an erasure that misses one of them is not fulfilled.</p>
+<p>Traceability makes erasure implementable. Link index chunks and derived copies to source and subject identifiers at ingestion, and account for later exports. The Compliance API exposes an Activity Feed for Console organisations and additional content surfaces for Claude Enterprise; it does not delete an application’s independent vector store or observability database. Use each store’s own deletion mechanism and verify completion. Avoid creating a fresh archive of data scheduled for erasure unless a separately justified retention requirement applies.<a class="fnref" id="fnref19-12" href="#fn19-12"><sup>12</sup></a></p>
+<p>An erasure request needs an Article 17 assessment, including the grounds for erasure and applicable exceptions, such as legal obligations or legal claims. A provider’s retention schedule or non-erasable interface does not itself establish a lawful exception. Identify what remains, why it must remain, who can access it and when it will be reconsidered or deleted. Document any provider limitation and resolve it before promising complete deletion.<a class="fnref" id="fnref19-13" href="#fn19-13"><sup>13</sup></a></p>
+<p>The answer is rarely “avoid all useful features”. It is to classify data, choose eligible surfaces, minimise what is sent, keep sensitive data out of unnecessary tools and record the decision. A system may use richer features for ordinary support traffic and a stricter route for PHI, government or highly regulated data. That split is better than weakening the whole product or pretending one route satisfies every obligation.</p>
+<h2>Ethical AI</h2>
+<p>Ethical AI is broader than refusing unsafe prompts. It includes bias, fairness, transparency, accountability, contestability and the right level of automation.</p>
+<p>Bias can enter through training data, retrieved documents, labels, examples, product policy, user feedback or human-review decisions. A professional design measures bias in relevant slices rather than claiming neutrality:</p>
+<ul>
+<li>For a hiring assistant, inspect demographic proxies, job families, seniority, language and disability-related cases.</li>
+<li>For a support assistant, inspect language, region, product tier, customer history and tone.</li>
+<li>For a medical or financial assistant, inspect risk categories where unequal performance could cause harm.</li>
+</ul>
+<p>Removing protected attributes from the input does not remove the bias, and believing otherwise is the most common wrong answer in this area. Correlated proxies carry the same signal:</p>
+<ul>
+<li>A postcode encodes ethnicity and income.</li>
+<li>A school or university name encodes both.</li>
+<li>An employment gap encodes caring responsibility or disability.</li>
+<li>A forename encodes gender and ethnicity directly.</li>
+</ul>
+<p>A model that never sees a declared protected attribute can still reproduce the disparity through any of them, which is why a hiring assistant’s evaluation set must slice on the proxies as well as the attributes.</p>
+<p>The response is therefore not a declaration that the system is fair because no protected attribute was used. It is structured evaluation across demographic slices, remediation wherever a slice underperforms and fairness monitoring that continues in production.</p>
+<p>A bias metric read on its own can mislead. A model can score as unbiased simply by refusing to engage with the sensitive cases (a result that is useless in production), so a bias score must always be paired with a utility metric that catches evasion. This is exactly the failure the Bias Benchmark for QA (BBQ) is built to surface: a model reaches a perfect bias score by declining every ambiguous case. Measurement should also be continuous rather than a launch-day gate, because a drifting retrieval corpus or a revised prompt can reintroduce bias long after the system shipped.</p>
+<p>Fairness often means consistency under equivalent facts. If two users present materially equivalent cases, the system should not produce different outcomes because one uses a different dialect, a more emotional tone or a less polished writing style. That requires evaluation data, rubrics, examples and monitoring slices, not merely a prompt that says “be fair”. The concrete test is counterfactual pairs: identical cases with only a protected attribute swapped, scored for output divergence.</p>
+<p>Disparate impact also hides at the aggregate level even when each individual decision looks defensible. A system that routes forty per cent of one group to human review but ten per cent of another has a fairness gap worth investigating, regardless of whether any single routing call was wrong.</p>
+<p>Honesty is part of fairness too. A system that agrees with the user’s framing rather than assessing it (sycophancy) quietly distorts outcomes. Prompts used for assessment, evaluation or recommendation should therefore not lead towards a preferred answer, and should license the model to disagree and to flag uncertainty.</p>
+<p>Transparency means users and operators can understand the system’s role and limits. Users should know when they are interacting with an AI system where that matters. Reviewers should see why a case was escalated. Auditors should be able to reconstruct what data, model route, prompt version, tools, retrieved context and output were involved in a consequential decision.</p>
+<p>An organisational transparency policy can make this concrete in three parts; the exact legal duties depend on the applicable law and use case.</p>
+<ul>
+<li><strong>Disclose the AI.</strong> Say that the user is interacting with an AI system rather than presenting its output as human-authored.</li>
+<li><strong>Describe its limitations.</strong> What it cannot see, what it does not know, how current its information is and which questions fall outside its remit.</li>
+<li><strong>Provide a path to a human for consequential matters.</strong> So that a person affected by an AI-assisted decision can contest it and reach someone with authority to change it.</li>
+</ul>
+<p>A buried disclaimer in a terms page satisfies none of the three. Disclosure belongs in the interface where the user meets the system, alongside source citations and confidence signals. The route to a human is the part most often omitted, and it is the part that matters most where the decision touches someone’s money, health, employment or legal position.</p>
+<p>Uncertainty is also an ethical feature. A system that admits missing evidence is safer than one that fills gaps confidently. In high-stakes domains, the architecture should make uncertainty actionable: ask for missing information, retrieve more evidence, abstain, escalate or require review.</p>
+<h2>Governance Artefacts</h2>
+<p>Governance becomes real when it leaves artefacts that teams can operate. Useful artefacts include:</p>
+<p><strong>Table 14-5. Governance artefacts</strong></p>
+<table>
+<thead>
+<tr><th>Artefact</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td>Risk register</td><td>Names risks, likelihood, consequence, controls, owners and review cadence.</td></tr>
+<tr><td>Data-flow map</td><td>Shows where sensitive data enters, moves, persists and leaves.</td></tr>
+<tr><td>Tool-permission matrix</td><td>Maps roles and workflows to allowed tools and credentials.</td></tr>
+<tr><td>Evaluation plan</td><td>Defines metrics, datasets, graders, thresholds and launch gates.</td></tr>
+<tr><td>Human-review playbook</td><td>Explains when to review, what evidence to inspect and how to reject.</td></tr>
+<tr><td>Incident runbook</td><td>Defines detection, containment, communication and regression follow-up.</td></tr>
+<tr><td>Compliance evidence pack</td><td>Collects contracts, retention decisions, data residency settings, logs and audit reports.</td></tr>
+</tbody>
+</table>
+<p>These artefacts are not bureaucracy for its own sake. They are how the organisation maintains a system after the original builders move on. They also make exam answers clearer: a governance control should have an owner, an enforcement point and evidence that it works.</p>
+<p>A control register connects those artefacts to individual requirements. Label each requirement as law, contract or organisational policy, and record why it applies. The following original example concerns a repair-service assistant; the entries are illustrative design records, not a declaration of deployment compliance.</p>
+<p><strong>Table 14-6. An operational control register</strong></p>
+<table>
+<thead>
+<tr><th>Obligation and applicability</th><th>Control</th><th>Owner</th><th>Evidence</th><th>Revalidation trigger</th></tr>
+</thead>
+<tbody>
+<tr><td>EU GDPR minimisation: the assessed repair-triage purpose needs fault details, not customer identity</td><td>Send only approved fields; inspect free text for unnecessary personal data</td><td>Privacy engineer</td><td>Field inventory, payload tests and sampled detector misses</td><td>New input field, purpose or detector</td></tr>
+<tr><td>Contractual retention: the signed arrangement covers the selected feature and route</td><td>Admit covered features; expire application copies under their own schedule</td><td>Platform owner</td><td>Applicable agreement, eligibility snapshot and deletion test</td><td>Feature, route, agreement or logging change</td></tr>
+<tr><td>Organisational policy: every reimbursement above the approved limit needs review</td><td>Block payment until an authorised reviewer records approval</td><td>Payments owner</td><td>Threshold configuration and successful denial/approval tests</td><td>Limit, reviewer role or payment integration change</td></tr>
+</tbody>
+</table>
+<p>The first row still has detector residual risk; the second needs both contractual evidence and operating evidence; the third is deliberately labelled policy rather than attributed to Article 22. A signed agreement proves that terms were accepted. It does not prove that the configured application has stopped retaining an exported transcript.</p>
+<h2>Operating Controls</h2>
+<p>Governance must survive normal operation. Controls should be versioned, tested, monitored and reviewed. Each kind of change triggers its own checks:</p>
+<ul>
+<li>A policy update should trigger prompt-module review, retrieval-index refresh, evaluation regression and reviewer-playbook changes.</li>
+<li>A new tool should trigger permission review, threat modelling, test cases and observability updates.</li>
+<li>A model-route change should trigger evaluation on held-out data, monitoring of slices where quality could shift and revalidation of contractual coverage, residency and retention.</li>
+<li>Changes to purpose or decision authority should reopen the legal applicability assessment, not only the technical tests.</li>
+</ul>
+<p>Risk reviews should be scheduled, not left to incidents. A quarterly review can inspect evaluation drift, newly exposed tools, prompt changes, reviewer overrides, complaints, data-retention assumptions and regulatory changes. High-risk systems may need more frequent review. The point is to catch slow governance decay: permissions expand, prompts accumulate exceptions, indexes include stale documents and review queues become normalised bottlenecks.</p>
+<p>Every control should have an owner. “The system has guardrails” is not an operating model. Someone owns the prompt module, someone owns tool permissions, someone owns the retrieval corpus, someone owns evaluation thresholds, someone owns compliance evidence and someone owns incident response. Without ownership, governance depends on institutional memory.</p>
+<p>Ownership should include change authority. A product manager may own user-facing policy, but security should approve permission expansion, compliance should approve regulated-data routes and engineering should approve tool execution semantics. Clear authority prevents quiet control erosion during urgent releases.</p>
+<h2>Risk Acceptance</h2>
+<p>Not every risk can be eliminated. Professional architecture makes residual risk explicit. A launch decision should state which risks remain, why they are acceptable, what controls reduce them and which signal would reopen the decision.</p>
+<p>For example, a customer-support assistant may retain a small risk of unnecessary escalation. The organisation may accept that because escalation is safe, measurable and reversible. It should not accept the same residual risk for under-escalating legal threats or exposing another customer’s data. A drafting tool may accept occasional awkward tone if users edit before publication. It should not accept unsupported medical advice presented as authoritative.</p>
+<p>Risk acceptance must be tied to business and safety context. The two extremes, removing all autonomy and automating everything, are both easy to argue for and both usually wrong. The better design preserves useful automation where risk is low, adds review where judgement matters and blocks actions the system has no authority to perform.</p>
+<h2>Exam Judgement</h2>
+<p>Compliance and governance questions turn on what actually attaches and what can actually be shown. Use these rules:</p>
+<ul>
+<li>If compliance is claimed, map the full data flow and verify feature eligibility. The provider’s certification is not the system’s compliance.</li>
+<li>If a regime might attach, document its material scope, territorial or organisational test and applicable exclusions for the actual processing.</li>
+<li>If the arrangement is Zero Data Retention, check feature retention separately; if HIPAA readiness is enabled, account for external tools that can be accepted without being covered.</li>
+<li>If a federal boundary is required, verify the assessed offering and agency responsibilities; an inference region is insufficient evidence.</li>
+<li>If fairness matters, measure relevant slices and monitor drift. Intent is not a control.</li>
+<li>If a control cannot be audited, it is weak governance. An owner, an enforcement point and evidence that it works are what make it maintainable.</li>
+<li>If a risk is being accepted, say so explicitly, with the controls that reduce it and the signal that would reopen the decision. Unstated residual risk is not acceptance; it is an oversight waiting to be discovered.</li>
+<li>If governance depends on someone remembering, it has already decayed. Schedule the review rather than waiting for the incident.</li>
+</ul>
+<h2>Summary</h2>
+<ul>
+<li><strong>Compliance starts with the processing activity and applicable regime.</strong> Assess GDPR material and territorial scope, HIPAA covered-entity or business-associate relationships and the agency’s FedRAMP scope determination. A sensitive-data label, accessible website or provider certificate is not a complete applicability assessment.</li>
+<li><strong>Deployment evidence must match the actual route.</strong> Identify the service operator, model, features, data stores, inference geography and contractual responsibilities. Check training use, retention, logging and transfers separately; one regional setting does not describe every place the application processes information.</li>
+<li><strong>HIPAA readiness and zero data retention are different arrangements.</strong> Verify the signed BAA, enabled organisation and eligible features for PHI. Feature enforcement has documented exceptions, while external tools and application logs require separate controls; ZDR is not a substitute for HIPAA safeguards.</li>
+<li><strong>GDPR processing needs the appropriate legal conditions.</strong> Record an Article 6 basis and any required Article 9 condition for special-category data. Consent is one possible basis, not a universal default; where used, its conditions and withdrawal handling must be implemented.</li>
+<li><strong>Certification does not transfer compliance responsibility.</strong> Article 42 permits certification within an assessed scope while preserving controller and processor obligations. A certificate, agreement and deployment test answer different questions; retain the evidence appropriate to each claimed control.</li>
+<li><strong>Article 22 has a defined decision scope.</strong> Assess solely automated decisions with legal or similarly significant effects, applicable exceptions and required safeguards. Do not infer a universal pre-action review obligation for every AI-assisted output or assume nominal human involvement resolves the assessment.</li>
+<li><strong>Data minimisation happens before unnecessary disclosure.</strong> Remove unnecessary fields, assess free text and use appropriate redaction or pseudonymisation. Encryption and shorter retention protect different properties; implement applicable access, erasure and other rights across application stores as well as provider services.</li>
+<li><strong>Ethical AI requires measurement and a route to challenge.</strong> Assess bias and fairness on relevant populations, explain consequential decisions and expose uncertainty. Provide practical correction, contest and human-escalation paths; missing evidence should trigger retrieval, clarification or abstention rather than a fabricated justification.</li>
+<li><strong>Governance artefacts make responsibilities operable.</strong> Maintain data-flow maps, permission matrices, evaluation plans, review playbooks, incident runbooks and compliance evidence. Connect each requirement to its applicability, control, owner, operating evidence and revalidation trigger in a control register.</li>
+<li><strong>Normal changes must reopen the relevant checks.</strong> Policy updates, tools, model routes and changed purposes affect different controls. Version decisions, rerun evaluations and revisit applicability; historical approval does not establish that a changed workflow remains covered.</li>
+<li><strong>Ownership includes authority to approve changes.</strong> Name responsible functions for prompts, permissions, retrieval, evaluation, evidence and incidents. Schedule risk reviews and give permission expansion or regulated-data routing to the accountable approver rather than allowing urgency to dissolve the boundary.</li>
+<li><strong>Residual risk belongs in the decision record.</strong> State what remains, why it is accepted, which controls reduce it and what signal reopens the decision. Preserve useful automation where justified, require review where needed and block actions the system has no authority to perform.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-stakeholder-lifecycle">Chapter 15</a> connects these obligations and controls to stakeholder requirements, operating commitments and decisions throughout the system’s lifecycle.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A healthcare assistant uses a feature that is not eligible under the organisation’s required data-retention arrangement.</strong> What should the architect do before launch?</li>
+<li><strong>A support assistant performs well overall but under-escalates complaints from one region.</strong> Which ethical and evaluation controls are implicated?</li>
+<li><strong>An organisation runs a regulated PHI workload and a general analytics workload in the same HIPAA-enabled organisation, and the analytics team’s code-execution calls start failing.</strong> What went wrong, and what is the correct organisation architecture?</li>
+<li><strong>A team must run a US federal workload and proposes calling the first-party API with the inference region pinned to the United States.</strong> Why does this not meet a FedRAMP requirement, and what does?</li>
+<li><strong>A US company with no European offices offers a free consumer tool that anyone may sign up for, including people in the EU.</strong> The team argues that GDPR cannot apply, because the company has no establishment in the Union and nobody pays for the product. Assess that reasoning.</li>
+<li><strong>A claims assistant sends whole customer records to a third-party processor when the task needs only the claim reference and the policy type.</strong> Which control actually reduces the exposure, and why do a privacy notice, encryption and a shorter retention period not?</li>
+<li><strong>A user invokes their right to erasure against a system with a retrieval index, conversation logs, an evaluation set and an observability pipeline.</strong> What decides whether the deletion can be fulfilled, and which records may lawfully survive it?</li>
+<li><strong>A governance review finds that every control in a system is documented but three of them have no named owner.</strong> Why is that a finding rather than an administrative detail?</li>
+<li><strong>A repair service requires human approval for every reimbursement and says Article 22 mandates that policy for all AI-assisted decisions.</strong> What scope and safeguards must the team assess, and how should it label its own broader rule?</li>
+<li><strong>A vendor presents a GDPR certificate and a signed retention agreement as sufficient launch evidence.</strong> What should the control register record, and which deployment evidence is still missing?</li>
+<li><strong>A launch board accepts that a support assistant will sometimes escalate a case unnecessarily, but refuses the same tolerance for under-escalated legal threats.</strong> What must the decision record state for that to count as risk acceptance rather than oversight, and what would reopen it?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn19-1">Anthropic’s published addendum defines roles and obligations for Customer Personal Data; check the agreement governing the selected service. https://www.anthropic.com/legal/data-processing-addendum <a class="back" href="#fnref19-1">↩︎</a></li>
+<li id="fn19-2">EU GDPR Articles 2–3 and Recital 23 establish material and territorial scope and distinguish targeted offering from mere website accessibility. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-2">↩︎</a></li>
+<li id="fn19-3">HHS identifies covered entities and business associates, including the specified electronic-transaction test for healthcare providers. https://www.hhs.gov/hipaa/for-professionals/covered-entities/index.html <a class="back" href="#fnref19-3">↩︎</a></li>
+<li id="fn19-4">Anthropic’s API and data-retention documentation records per-feature eligibility and the conditions attached to zero data retention, and is what a regulated design should be checked against. https://platform.claude.com/docs/en/manage-claude/api-and-data-retention <a class="back" href="#fnref19-4">↩︎</a></li>
+<li id="fn19-5">Anthropic’s data-residency documentation records which inference regions are available and how a residency requirement is satisfied. https://platform.claude.com/docs/en/manage-claude/data-residency <a class="back" href="#fnref19-5">↩︎</a></li>
+<li id="fn19-6">EU GDPR Articles 6–7 and 9 distinguish lawful bases, consent conditions and special-category conditions. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-6">↩︎</a></li>
+<li id="fn19-7">FedRAMP guidance requires verification of the applicable service package and customer responsibilities when reusing assessed services. https://www.fedramp.gov/2026/agencies/use/packages/rev5/ <a class="back" href="#fnref19-7">↩︎</a></li>
+<li id="fn19-8">EU GDPR Article 42 permits certification and preserves controller and processor responsibility. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-8">↩︎</a></li>
+<li id="fn19-9">EU GDPR Article 22 defines the decision scope, exceptions and safeguards; Articles 13–15 address information rights and Article 35 addresses impact assessment. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-9">↩︎</a></li>
+<li id="fn19-10">EU GDPR Article 5 requires minimisation, Article 4 defines pseudonymisation and Recital 26 addresses identifiability. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-10">↩︎</a></li>
+<li id="fn19-11">EU GDPR Articles 15–21 set out the distinct rights and their conditions, including portability, restriction and objection. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-11">↩︎</a></li>
+<li id="fn19-12">Anthropic’s Compliance API documentation describes the organisational activity and content surfaces available for compliance access; application-owned stores require separate controls. https://platform.claude.com/docs/en/manage-claude/compliance-api <a class="back" href="#fnref19-12">↩︎</a></li>
+<li id="fn19-13">EU GDPR Article 17 sets out erasure grounds and exceptions; a technical retention constraint alone is not an exception. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref19-13">↩︎</a></li>
+</ol></section>
+
+</body></html>

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 3. Tool Design and MCP Integration</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 3. Tool Design and MCP Integration</h1>
+<figure><img src="images/ch03-chapter-illustration.png" alt=""/></figure>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> was about how agents are orchestrated. This domain, at around 18 per cent of the exam, is about the tools they call.</p>
+<p>It opens with a fact that drives the whole discipline: <strong>Claude selects a tool entirely from its description.</strong> The model never sees the implementation, only the name, the description and the parameter schema.<a class="fnref" id="fnref7-1" href="#fn7-1"><sup>1</sup></a> If the description is wrong, the selection is wrong, and no cleverness elsewhere will fix it.</p>
+<p>This chapter covers tool descriptions and disambiguation, the built-in tools, structured error responses and the Model Context Protocol, which turns a one-off tool into a reusable, distributable integration. It is also the domain where sound engineers most often reach for the wrong lever, adding architecture when the real problem was a vague sentence.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Write tool descriptions that make selection reliable, and align them with the system prompt without keyword collisions</li>
+<li>Diagnose misrouting and distinguish a description problem from a scoping problem</li>
+<li>Apply single responsibility, splitting or consolidating tools to reduce selection ambiguity, and scale a large tool set with deferred loading</li>
+<li>Apply least privilege and schema constraints, including <code>strict</code> mode, and control calls with <code>tool_choice</code></li>
+<li>Design tool responses to return only high-signal data the agent needs next</li>
+<li>Choose the right built-in tool and apply the incremental exploration pattern</li>
+<li>Use the <code>is_error</code> flag and instructive error messages to keep an agentic loop productive</li>
+<li>Distinguish transient, validation, permission and business failures from successful empty results, and choose the recovery action</li>
+<li>Configure MCP servers, choose a transport and normalise heterogeneous output</li>
+</ul>
+<h2>The Anatomy of a Tool</h2>
+<p>Before refining a description, it helps to be precise about what a tool actually is. A tool is not code the model runs. It is a <em>declaration</em>: a schema, handed to the API alongside the conversation, that tells the model a capability exists and how to invoke it.</p>
+<p>As <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> established, the model never executes anything. It <em>requests</em> a tool by name, emitting a structured <code>tool_use</code> block, and your application (or Anthropic’s servers, for the built-in tools) does the real work and returns the result. Everything the model knows about a tool, and therefore everything its choice can rest on, lives in that declaration.</p>
+<p>A tool definition has three required fields.<a class="fnref" id="fnref7-2" href="#fn7-2"><sup>2</sup></a></p>
+<ul>
+<li>The <code>name</code> is a short identifier (letters, digits, underscores and hyphens, up to sixty-four characters) that the model uses to refer to the tool.</li>
+<li>The <code>description</code> is the plaintext explaining what the tool does and when to use it.</li>
+<li>The <code>input_schema</code> is a JSON Schema object declaring the parameters the tool accepts.</li>
+</ul>
+<p>Optional fields refine the definition (<code>input_examples</code>, <code>strict</code> and others this chapter returns to), but those three carry the contract. A single tool to look up a customer order looks like this:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="p">{</span>
+<span class="linenos"> 2 </span>  <span class="nt">"name"</span><span class="p">:</span> <span class="s2">"lookup_order"</span><span class="p">,</span>
+<span class="linenos"> 3 </span>  <span class="nt">"description"</span><span class="p">:</span> <span class="s2">"Retrieve a customer order by its ID. Returns the order's status, line items and total. Use to confirm an order exists before acting on it; do not use to process refunds or exchanges."</span><span class="p">,</span>
+<span class="linenos"> 4 </span>  <span class="nt">"input_schema"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 5 </span>    <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"object"</span><span class="p">,</span>
+<span class="linenos"> 6 </span>    <span class="nt">"properties"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 7 </span>      <span class="nt">"order_id"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 8 </span>        <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"string"</span><span class="p">,</span>
+<span class="linenos"> 9 </span>        <span class="nt">"description"</span><span class="p">:</span> <span class="s2">"The order identifier, for example \"ORD-12345\"."</span>
+<span class="linenos">10 </span>      <span class="p">}</span>
+<span class="linenos">11 </span>    <span class="p">},</span>
+<span class="linenos">12 </span>    <span class="nt">"required"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"order_id"</span><span class="p">]</span>
+<span class="linenos">13 </span>  <span class="p">}</span>
+<span class="linenos">14 </span><span class="p">}</span>
+</pre></figure>
+<p>Given this definition and a user message, the model decides whether to call the tool. If it does, it emits a <code>tool_use</code> block naming <code>lookup_order</code> with an <code>input</code> such as <code>{"order_id": "ORD-12345"}</code>. Your code runs the lookup and sends back a <code>tool_result</code> carrying the data (the mechanics of that return, and how failures are signalled, come later in this chapter).</p>
+<p>Notice what the model had to work from to make that decision: the name, the description and the schema, never the implementation behind them. Of the three, the <code>description</code> is the field that carries intent, which is why it is the interface the rest of this chapter turns on.</p>
+<h2>The Description Is the Interface</h2>
+<p>Claude chooses tools solely on their descriptions, so the description is the real interface, not the code behind it.<a class="fnref" id="fnref7-3" href="#fn7-3"><sup>3</sup></a> A good description answers five questions:</p>
+<ul>
+<li>What does the tool do?</li>
+<li>When should it be used, including triggering conditions and prerequisites?</li>
+<li>When should it <em>not</em> be used, including boundaries and exclusions?</li>
+<li>What does it return?</li>
+<li>What inputs does it expect?</li>
+</ul>
+<p>Primary guidance also sets a depth bar. Aim for at least three or four sentences, and more for a complex tool, covering any caveats or limitations alongside what each parameter means and how it changes behaviour. Description quality is the single biggest factor in tool-use performance, so a one-line description is almost always too thin.<a class="fnref" id="fnref7-4" href="#fn7-4"><sup>4</sup></a></p>
+<p>The exclusions do the heavy lifting. “Processes customer refunds” invites misuse. A better description says that the tool refunds a verified customer order, must be called only after identity verification and order lookup have succeeded, must not be used for exchanges or store credit, and returns a confirmation with a transaction ID. That tells the model the prerequisites, the exclusions and the result.</p>
+<p>A related rule is <strong>system-prompt alignment</strong>. If the system prompt says identity must be verified before a refund, the refund tool’s description should state the same prerequisite, because inconsistency between the two is a common source of unreliable behaviour.</p>
+<p>Alignment has an inverse that bites just as often: <strong>keyword collision</strong>. Claude chooses tools from the words in front of it, and the system prompt is part of that context. A phrase in the prompt that echoes a tool’s name therefore biases the model towards that tool, even on requests it does not fit. Suppose a system prompt tells the agent to “research the customer’s account history”, and a <code>research_knowledge_base</code> tool sits beside it. The model is pulled towards that tool on requests that have nothing to do with the knowledge base.</p>
+<p>The fix is not a sterner instruction but distinct vocabulary. Reword the prompt, or rename the tool, so the instruction’s trigger words no longer overlap a tool name. Alignment therefore means two things: that the prompt and the descriptions agree on prerequisites, and that they do not accidentally share trigger words. It does not mean merely that both mention the rule.<a class="fnref" id="fnref7-5" href="#fn7-5"><sup>5</sup></a></p>
+<p>It helps to know how the model sees all this. When tools are supplied, the API assembles a single system prompt in a fixed order: formatting instructions, then the tool definitions, then your own system prompt, then the tool configuration.</p>
+<p>The tool definitions and your instructions therefore share one context window. That is precisely why a phrase in the prompt can collide with a tool name, and why alignment and keyword collision are two sides of the same mechanism rather than separate concerns.</p>
+<p>That injected tool-use prompt is not free. It costs a few hundred input tokens on every request before a single tool definition is counted. Forcing a call with <code>any</code> or <code>tool</code> costs slightly more than <code>auto</code>. And switching <code>tool_choice</code> between calls invalidates the cached message blocks (prompt caching, <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>). Enabling tools always has a context-budget price, which is why the discipline is to keep the surface small rather than to wrap every endpoint.<a class="fnref" id="fnref7-6" href="#fn7-6"><sup>6</sup></a></p>
+<p>When two tools have overlapping descriptions, the model misroutes: it calls the wrong one or is inconsistent across similar inputs. The fix is to make the descriptions <em>mutually exclusive</em>. A refund tool might be described as “money back to the original payment method, only for monetary refunds, not exchanges or store credit”, while an exchange tool is described as “replace a product, only when the customer wants a replacement, not a monetary refund”.</p>
+<p>Naming helps as well. Prefixing tool names with their service (<code>github_list_prs</code>, <code>slack_send_message</code>) keeps related tools visually distinct on a crowded surface. If two tools genuinely serve the same purpose, merge them; if one tool does two jobs, split it.</p>
+<p>For descriptive ambiguity within an appropriately authorised tool set, try the simplest repair and evaluate before adding complexity:</p>
+<ol>
+<li>Improve the descriptions.</li>
+<li>Scope tool access.</li>
+<li>Refine the system prompt.</li>
+<li>Add few-shot examples.</li>
+</ol>
+<div class="note key">
+<p>When traces show that an appropriate tool is misselected because its description is vague, clarify the description and retest those cases. If the tool should never be available, remove access first. If several tools duplicate one operation, consolidate the interface. The remedy follows the observed defect; there is no universal ordering that makes an unsafe tool set acceptable.</p>
+</div>
+<h3>Description Problems Versus Scoping Problems</h3>
+<p>A central design distinction is the <strong>“wrong layer” distinction</strong>. Description fixes and scoping fixes solve different failures:</p>
+<p><strong>Table 3-1. Description problems versus scoping problems</strong></p>
+<table>
+<thead>
+<tr><th>Failure</th><th>Symptom</th><th>Layer</th><th>Fix</th><th>Example</th></tr>
+</thead>
+<tbody>
+<tr><td>Tool misrouting</td><td>The model picks the wrong tool from those available</td><td>Description</td><td>Make descriptions clearer and mutually exclusive</td><td>Refund and exchange tools blur together</td></tr>
+<tr><td>Unwanted tool access</td><td>The model calls a tool it should not have at all</td><td>Scoping</td><td>Remove the tool from the agent’s available set</td><td>A synthesis agent keeps searching</td></tr>
+</tbody>
+</table>
+<p>These are not interchangeable. Scoped access prevents a tool from being available, while better descriptions help the model choose among the tools it has. The synthesis agent from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a> that keeps searching is the canonical scoping case: the tool works and is described fine, but the agent should not have it. Getting this backwards, rewording when you should scope, is the difference between understanding the mechanism and having memorised it.</p>
+<div class="note warning">
+<p>If an answer grants “full access” or “unrestricted” permissions, it is almost certainly wrong. Least privilege is the consistent winner: a tool gets the minimum permissions it needs, a read-only tool gets no write access and an agent gets only the tools its task requires.</p>
+</div>
+<h2>Single Responsibility and Schema Guardrails</h2>
+<p>Two design principles recur in the correct answers. The first is <strong>single responsibility</strong>: each tool does one thing well. A monolithic <code>handle_customer_request</code> that looks up, verifies and processes should be split into focused tools. Wherever one tool is doing several unrelated jobs, splitting it is usually right.</p>
+<p>The lever runs both ways, though. Use this decision rule:</p>
+<ul>
+<li>Split a tool that does unrelated jobs.</li>
+<li>Consolidate related operations that compete to be chosen, such as <code>create_pr</code>, <code>review_pr</code> and <code>merge_pr</code>, into one tool with an <code>action</code> parameter.</li>
+<li>Keep the tool surface small and workflow-shaped, rather than wrapping every API endpoint and leaving the model to disambiguate the overlap.</li>
+</ul>
+<p>More tools is not better; a navigable surface is.</p>
+<p>Consolidation thins a crowded surface, but selection reliability still falls away once a few dozen tools are in play. A large multi-server setup can also spend tens of thousands of tokens on definitions before the agent does any work. For a large library, the tool search tool lets the model discover tools on demand. Tools marked for deferred loading stay out of the prompt until a search surfaces them, so only a handful reach the context per turn, and the rest neither dilute selection nor consume tokens.</p>
+<p>The few most-used tools stay loaded, and the search tool itself is never deferred. Deferred definitions never enter the cached prompt prefix, so growing the deferred catalogue does not invalidate the prompt cache; a discovered definition expands into the conversation body instead. That caching interaction, not merely fewer tokens, is what lets tool search scale to thousands of tools. The lesson is “constrain, don’t add”: when selection degrades across many tools, the fix narrows what the model sees, never widens the context window.<a class="fnref" id="fnref7-7" href="#fn7-7"><sup>7</sup></a></p>
+<p>The other recurring principle is <strong>idempotency where possible</strong>. A tool that can be retried safely without duplicating side effects makes the retry logic below trivial.</p>
+<p>Parameter schemas are guardrails that catch bad inputs before the tool runs:</p>
+<ul>
+<li><code>enum</code> for fixed value sets</li>
+<li><code>required</code> for mandatory fields</li>
+<li>a <code>description</code> on each parameter</li>
+<li>nullable types for genuinely optional fields, so the model can omit them without fabricating a value</li>
+</ul>
+<p>For tools with complex or format-sensitive inputs, an optional <code>input_examples</code> array supplies concrete, schema-valid example inputs. This is few-shot guidance applied at the tool level rather than in the prompt, and each example must validate against the schema. It applies to client tools only; the server-executed tools ship their own trained-in definitions.<a class="fnref" id="fnref7-8" href="#fn7-8"><sup>8</sup></a></p>
+<p>Beyond the schema, tools should still validate defensively and return instructive errors. For a hard guarantee, <code>strict</code> mode goes further. Setting <code>strict: true</code> guarantees the model’s inputs always match the schema, eliminating missing fields and wrong types at the API level. It is a hard guarantee rather than a probabilistic improvement.<a class="fnref" id="fnref7-9" href="#fn7-9"><sup>9</sup></a></p>
+<p><code>strict</code> constrains the <em>shape</em> of a call. A separate parameter, <code>tool_choice</code>, governs <em>whether</em> one happens. It takes four values:</p>
+<ul>
+<li><code>auto</code>: the default once tools are supplied, letting the model decide whether to call a tool or answer directly</li>
+<li><code>any</code>: the model must call some tool, but chooses which</li>
+<li><code>tool</code>: the model must call one named tool</li>
+<li><code>none</code>: no tool calls at all</li>
+</ul>
+<p>The distinction that matters most is <code>auto</code> versus <code>any</code>. Reach for <code>auto</code> when the model should judge whether a tool is even relevant, and <code>any</code> when a call must be guaranteed, forcing a structured result on every turn.</p>
+<p>Two further points matter. Forcing a call with <code>any</code> or <code>tool</code> prefills the assistant turn, so no natural-language text precedes the tool call, and neither is compatible with extended thinking. Separately, the boolean <code>disable_parallel_tool_use</code> works with any <code>tool_choice</code> value. It caps a turn at one tool call, which is the setting to reach for when calls must run in a known order rather than concurrently. The structured-output use of <code>any</code> is developed in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a>.<a class="fnref" id="fnref7-10" href="#fn7-10"><sup>10</sup></a></p>
+<p>Design what a tool <em>returns</em> as deliberately as what it accepts. Return only the high-signal fields the model needs to choose its next step, and prefer stable, semantic identifiers (a slug or UUID) over opaque internal references.</p>
+<p>The same logic shapes the query surface. Prefer a filtered <code>search_orders</code> over a <code>list_orders</code> that can flood the context, and give large results pagination or truncation with a hint that more is available and how to narrow the query. A bloated response is the response-side twin of reading a whole file: it consumes the context the agent depends on later (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>).<a class="fnref" id="fnref7-11" href="#fn7-11"><sup>11</sup></a></p>
+<h2>Built-In Tools and the Exploration Pattern</h2>
+<p>Claude Code ships built-in tools, and choosing among them is a routine decision, with one distinction mattering more than the rest. The same set is available to Agent SDK applications, where they appear as the SDK’s built-in <code>Tool</code> types. The developer-productivity scenario of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-foundations">Chapter 1</a>, an SDK agent exploring a codebase, therefore uses exactly these tools; they are not exclusive to the Claude Code CLI.</p>
+<p>Underneath, every tool falls into one of three buckets by <em>where the code runs</em>:</p>
+<p><strong>Table 3-2. Tool execution categories</strong></p>
+<table>
+<thead>
+<tr><th>Category</th><th>Who defines the schema?</th><th>Who executes the call?</th><th>Examples</th><th>Why it matters</th></tr>
+</thead>
+<tbody>
+<tr><td>User-defined tools</td><td>You</td><td>Your application</td><td>A custom <code>lookup_order</code> tool</td><td>You own the schema, code and <code>tool_result</code></td></tr>
+<tr><td>Anthropic-schema tools</td><td>Anthropic</td><td>Your application</td><td><code>bash</code>, <code>text_editor</code>, <code>computer</code>, <code>memory</code></td><td>The trained-in signatures make calls more reliable, but you still execute them</td></tr>
+<tr><td>Server-executed tools</td><td>Anthropic</td><td>Anthropic’s infrastructure</td><td><code>web_search</code>, <code>web_fetch</code>, <code>code_execution</code></td><td>You never build a <code>tool_result</code></td></tr>
+</tbody>
+</table>
+<p>Claude Code’s tools sit a layer above this taxonomy, wrapping and extending it.<a class="fnref" id="fnref7-12" href="#fn7-12"><sup>12</sup></a></p>
+<p><strong>Grep searches file contents</strong> (text or regex, returning matching lines). <strong>Glob searches file names and paths</strong> (a pattern like <code>**/*.ts</code>, returning matching paths). Confusing the two wastes tokens and fails searches, and it is a frequent trap.</p>
+<p>The other core tools are these:</p>
+<ul>
+<li>read: file contents with line numbers, supporting offset and limit, and able to read images and PDFs</li>
+<li>write: creates or fully rewrites a file; you must read an existing file before writing it</li>
+<li>edit: modifies a file at a unique anchor string, and falls back to read-plus-write when the anchor is ambiguous</li>
+<li>bash: runs shell commands, with the working directory persisting between calls</li>
+</ul>
+<p>These compose into the <strong>incremental exploration pattern</strong> for navigating an unfamiliar codebase without burning tokens:</p>
+<ol>
+<li><strong>glob</strong> to find the relevant files,</li>
+<li><strong>grep</strong> to find the content within them,</li>
+<li><strong>read</strong> with offset and limit to pull only the relevant portions.</li>
+</ol>
+<p>Reading entire large files wastes context. This pattern is the answer whenever a question asks how an agent should efficiently explore a large codebase, and it is the tooling counterpart to the attention-dilution lesson of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>.<a class="fnref" id="fnref7-13" href="#fn7-13"><sup>13</sup></a></p>
+<h2>Structured Errors and Tool Reliability</h2>
+<p>What a tool returns <em>when it fails</em> determines whether the agent recovers, retries pointlessly or marches on with missing data. A <code>tool_result</code> block has three relevant fields:</p>
+<ul>
+<li><code>tool_use_id</code>, required, matching the original <code>tool_use</code> block</li>
+<li><code>content</code>, carrying either the result or the error message</li>
+<li><code>is_error</code>, set to <code>true</code> on failure</li>
+</ul>
+<p>The subtleties live in the optionality:</p>
+<p><strong>Table 3-3. <code>is_error</code> states</strong></p>
+<table>
+<thead>
+<tr><th>Tool result state</th><th>What the model reads</th><th>Correct interpretation</th></tr>
+</thead>
+<tbody>
+<tr><td><code>is_error: true</code></td><td>The tool failed</td><td>The agent may need to recover, retry, ask for different input or report the failure</td></tr>
+<tr><td><code>is_error</code> absent or <code>false</code>, even with empty content</td><td>The tool succeeded</td><td>An empty result is “found nothing”, not a failure</td></tr>
+</tbody>
+</table>
+<p>So there is a real, representable difference between “the tool failed” and “the tool succeeded and found nothing”.</p>
+<p>There is also a placement rule that is a classic trap. In the user message carrying tool results, the <code>tool_result</code> blocks must come <strong>first</strong>, before any text blocks, or the request 400s.</p>
+<p>When a single turn contains several <code>tool_use</code> blocks, the rest of the contract matters too. Every block needs a matching result, and all of them travel in <strong>one</strong> user message. Splitting the results across separate messages measurably trains the model to stop calling tools in parallel. A call that never ran, because an earlier sequential call failed, still gets an <code>is_error: true</code> result saying so rather than being silently dropped.<a class="fnref" id="fnref7-14" href="#fn7-14"><sup>14</sup></a><a class="fnref" id="fnref7-15" href="#fn7-15"><sup>15</sup></a></p>
+<p>The content of an error message is not a log line; it directly shapes the model’s next action. “Rate limit exceeded. Retry after 60 seconds.” tells the model to wait and retry. “Permission denied: user lacks admin role.” tells it to stop and report. A bare “failed” tells it nothing. Write instructive errors that say what went wrong and what to try next, which is the same idea as a good tool description applied to the failure path.</p>
+<p>The model retries invalid tool use two or three times with corrections before giving up. Returning a validation problem as <code>is_error: true</code> with a clear message therefore lets it self-correct, while <code>strict</code> mode prevents the malformed-call case from arising at all.<a class="fnref" id="fnref7-16" href="#fn7-16"><sup>16</sup></a></p>
+<p>The same discipline applies when the tool is implemented in the Agent SDK rather than in your own request loop. An exception that escapes a custom tool’s handler terminates the whole agentic loop: Claude never sees the failure, and the <code>query</code> call fails outright. Catch it and return <code>isError: true</code> instead, and the failure becomes just another tool result the model can recover from, by retrying, switching tool or explaining. This is the constructive mirror of the silent-suppression warning below: swallow nothing into a fake success, but also let nothing escape uncaught.<a class="fnref" id="fnref7-17" href="#fn7-17"><sup>17</sup></a></p>
+<h3>Recovery Decisions</h3>
+<p>Retryability depends on the cause and the safety of another attempt, not merely on whether the call failed. An access failure says that the requested data or operation was not successfully obtained; it does not establish that repeating the request will help. The following table separates the outcome from the recovery decision.</p>
+<p><strong>Table 3-4. Tool outcomes and recovery decisions</strong></p>
+<table>
+<thead>
+<tr><th>Case</th><th>Meaning</th><th>Recovery decision</th><th><code>is_error</code></th></tr>
+</thead>
+<tbody>
+<tr><td>Transient failure</td><td>A read timed out or a service is temporarily unavailable</td><td>Retry within a bounded budget, with backoff and any supplied retry delay, if replay is safe</td><td>Set <code>true</code></td></tr>
+<tr><td>Validation failure</td><td>An argument is invalid or required input is missing</td><td>Correct the input from available evidence before another attempt; ask for missing information when necessary</td><td>Set <code>true</code></td></tr>
+<tr><td>Permission failure</td><td>The caller lacks authority for the operation</td><td>Stop this action and report or escalate; another attempt needs an authorised change</td><td>Set <code>true</code></td></tr>
+<tr><td>Business-rule failure</td><td>The request violates a policy or business precondition</td><td>Explain the constraint or use the defined escalation path; do not repeat the unchanged request</td><td>Set <code>true</code></td></tr>
+<tr><td>Successful empty result</td><td>The query completed and matched nothing</td><td>Preserve the empty result; change the query only when new evidence justifies it</td><td>Omit it, or leave it <code>false</code></td></tr>
+</tbody>
+</table>
+<p>The Claude API similarly distinguishes invalid requests and permission denials from temporary server failures. Its HTTP errors describe the model request, whereas a business tool reports its own execution outcome inside <code>tool_result</code>. Neither layer’s error flag alone decides whether a retry is useful.<a class="fnref" id="fnref7-18" href="#fn7-18"><sup>18</sup></a></p>
+<p>A structured error body can carry <code>errorCategory</code>, <code>isRetryable</code>, <code>attemptedQuery</code> and <code>partialResults</code>, together with an explanation of the required next step. Define <code>isRetryable</code> as whether an unchanged attempt is currently eligible for retry, subject to the caller’s budget and replay checks. A validation failure can therefore be non-retryable as submitted while still recoverable after its arguments are corrected. A permission failure remains non-retryable until an authorised change has occurred. These fields form an application contract, not additional Claude API fields; the API supplies <code>is_error</code> and <code>content</code>.</p>
+<p>A timeout during a write needs special care. The caller may have lost the response after the service committed the operation. Before replaying, check the operation’s status or use the service’s supported idempotency mechanism. If neither can resolve the outcome safely, report it as unknown and escalate. Do not turn uncertain completion into a duplicate action.<a class="fnref" id="fnref7-19" href="#fn7-19"><sup>19</sup></a> <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a> builds on this distinction to recover partial work across a larger task.</p>
+<div class="note warning">
+<p>Two anti-patterns belong to the tool itself. The first is the most dangerous of all. <strong>Silent suppression</strong>: a handler catches its own failure and returns a success status with empty results, so nothing downstream can tell “there is nothing” from “this broke”, and the caller produces confidently wrong output. Monitoring does not catch it, because success is what was reported and there is no error signal to alert on. Never swallow a failure into a fake success — return <code>is_error: true</code> and say what went wrong.</p>
+</div>
+<div class="note warning">
+<p><strong>Collapsing error states</strong>: treating “returned an error” the same as “returned empty”, the access-versus-empty confusion of Table 3-4 in disguise. What a <em>caller</em> should then do with a propagated failure, and why only a coordinator may terminate a pipeline, is <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>’s ground. A final habit: keep untrusted tool content (web pages, uploads, third-party APIs) inside <code>tool_result</code> blocks rather than system or user text, to limit indirect prompt injection.<a class="fnref" id="fnref7-20" href="#fn7-20"><sup>20</sup></a></p>
+</div>
+<h2>The Model Context Protocol</h2>
+<p>The preceding sections treated tools as declarations inside one application. MCP moves the same contract to a reusable integration boundary.</p>
+<h3>Primitives and the Control Model</h3>
+<p>MCP is a standard, not a feature: an open protocol for connecting an AI application to external tools and data, so a backend is integrated once as a server and reused by every agent that speaks the protocol. A server exposes three primitives, each with a different controller:</p>
+<p><strong>Table 3-5. MCP primitives and control model</strong></p>
+<table>
+<thead>
+<tr><th>Primitive</th><th>Controller</th><th>Examples</th><th>Architectural distinction</th></tr>
+</thead>
+<tbody>
+<tr><td>Tools</td><td>Model-controlled</td><td>Functions the model can call</td><td>Use when the model should decide to invoke an action</td></tr>
+<tr><td>Resources</td><td>Application-controlled</td><td>Files, database records, API responses</td><td>Use when the host application decides what context to surface</td></tr>
+<tr><td>Prompts</td><td>User-controlled</td><td>Reusable templates, slash-command workflows, UI-invoked prompts</td><td>Use when the user deliberately invokes a reusable interaction</td></tr>
+</tbody>
+</table>
+<p>The control model is the discriminator. When you are deciding which primitive fits a use case, the deciding factor is who initiates it: the model, the application or the user.<a class="fnref" id="fnref7-21" href="#fn7-21"><sup>21</sup></a></p>
+<p>Concretely, a single backend can expose all three at once. A customer-support server might publish a <code>create_ticket</code> <strong>tool</strong> that the model calls when it decides a ticket is needed. It might expose each customer file as a <strong>resource</strong> that the host application chooses to place in context. And it might offer a <code>weekly-summary</code> <strong>prompt</strong> that the user invokes by name from a slash command. That is the same server and three primitives, told apart only by who initiates the interaction: the model, the application or the person at the keyboard.</p>
+<h3>Discovery, Annotations and Elicitation</h3>
+<p>Resources can also support <strong>subscriptions</strong>. A client subscribes to a resource, and the server notifies only its subscribers when that resource changes, rather than broadcasting every update to every connected client. Where a server must push resource changes efficiently, the answer is subscription-based notification, not a broadcast to all clients. Note what subscriptions are <em>not</em>: the protocol defines no caching primitive, so caching a server’s responses is an ordinary application concern, and a subscription is a change signal, not a cache-invalidation header.</p>
+<p>A server that needs something only the person at the keyboard can supply does not fake it with a tool call. It uses <strong>elicitation</strong> to request input from the user mid-interaction. The mode follows the data’s sensitivity. Form mode is for ordinary structured data, which the client renders from a flat schema. URL mode is for sensitive interactions such as OAuth, payment or credentials, which happen out-of-band so the data never passes through the client. A server must not request secrets through form mode. This is the protocol-level human-in-the-loop hook, and its deeper treatment belongs to context management and reliability (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>).<a class="fnref" id="fnref7-22" href="#fn7-22"><sup>22</sup></a></p>
+<p>MCP tools can carry behavioural annotations, namely read-only, destructive, idempotent and open-world hints, and an optional output schema for validated structured results. This is the MCP-layer echo of the schema guardrails above, and a client treats those hints as untrusted unless the server is trusted. The read-only hint carries an operational consequence: in the Agent SDK it is what makes a tool eligible to run concurrently. And because a hint is a declaration rather than an enforcement, an inaccurate one misleads both the scheduler and the client, so keep hints true to what the handler actually does.<a class="fnref" id="fnref7-23" href="#fn7-23"><sup>23</sup></a><a class="fnref" id="fnref7-24" href="#fn7-24"><sup>24</sup></a></p>
+<p>Tool discovery happens at session start and stays live. A client fetches the tool list once at start. A server that declares <code>listChanged</code> pushes a <code>list_changed</code> notification when its tool set changes, prompting the client to re-fetch, rather than requiring clients to poll or reconnect. This mirrors the resource-subscription mechanism above.</p>
+<p>The equivalence <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-foundations">Chapter 1</a> draws — an inline tool and an MCP tool being one idea at two scopes — is what makes that live list safe to depend on. The contract a client re-fetches is the same contract this chapter has been designing all along.</p>
+<p>In Claude Code, project-shared server definitions belong in <code>.mcp.json</code>, with secrets supplied through environment-variable substitution (<code>${VARIABLE}</code>) rather than committed values. Local and user definitions instead live in <code>~/.claude.json</code>. These are client configuration scopes, not MCP protocol primitives or transport types. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a> explains how to select their audience and resolve duplicate names.<a class="fnref" id="fnref7-25" href="#fn7-25"><sup>25</sup></a></p>
+<h3>Authoring a Server</h3>
+<p>One asymmetry matters when you <em>author</em> a server rather than consume one. A server is written once and used by many clients, so its tool descriptions carry even more weight, and two of the alignment fixes from earlier in this chapter invert. You cannot align a description to the system prompt, because there is no single prompt to align to: the consuming agent’s instructions are ones you will never see.</p>
+<p>So each description must be self-contained. It states its own prerequisites, ordering and exclusions rather than leaning on a surrounding prompt to supply them, which is why the “when not to use it” clause does even more work here.</p>
+<p>Keyword collision inverts the same way, because you cannot reword a consumer’s prompt to resolve a clash. You design it out at authoring time instead, by choosing distinctive, specific names and trigger vocabulary, such as a <code>search_orders</code> rather than a bare <code>search</code>, or a service prefix such as <code>github_list_prs</code>. Then the model is not pulled towards your tool on requests it does not fit.</p>
+<p>The same authoring lens applies to the rest of the contract you publish, namely accurate annotations and instructive structured errors. A consuming agent recovers only as well as your descriptions and errors let it.</p>
+<h3>Transport Choice</h3>
+<p>Transport choice follows from the deployment model.</p>
+<p><strong>Table 3-6. MCP transport choice</strong></p>
+<table>
+<thead>
+<tr><th>Transport</th><th>Deployment model</th><th>Client/server placement</th><th>Best fit</th><th>Design risk</th></tr>
+</thead>
+<tbody>
+<tr><td>stdio</td><td>Local child process spawned by the MCP client</td><td>Server and client on the same machine</td><td>Local development, one developer, single-user tooling</td><td>Treating it as suitable for a shared team service</td></tr>
+<tr><td>Streamable HTTP</td><td>Remote service reached over HTTP</td><td>Server and clients can run on separate infrastructure</td><td>Shared servers, production and team-wide integrations</td><td>Choosing deprecated HTTP+SSE as if it were a current third option</td></tr>
+</tbody>
+</table>
+<p>The rule is simple: a server used by one developer locally is stdio, and a server shared by a team or run in production is Streamable HTTP.<a class="fnref" id="fnref7-26" href="#fn7-26"><sup>26</sup></a> An older HTTP+SSE transport, with separate SSE and POST endpoints, is deprecated in favour of Streamable HTTP, so a standalone “SSE” transport is not a third live alternative to weigh against the other two. The lifecycle points the same way. Stdio runs the server as a local child process tied to the session, while Streamable HTTP runs it as an independent, long-lived service that many clients share, which is what makes it the right fit for a team.</p>
+<p>A single <code>.mcp.json</code> can mix both transports. Here a locally run filesystem server uses stdio while a shared internal service is reached over HTTP, and every credential is injected from the environment rather than written into the file:</p>
+<figure class="code"><pre><span></span><span class="linenos"> 1 </span><span class="p">{</span>
+<span class="linenos"> 2 </span>  <span class="nt">"mcpServers"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 3 </span>    <span class="nt">"filesystem"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 4 </span>      <span class="nt">"command"</span><span class="p">:</span> <span class="s2">"npx"</span><span class="p">,</span>
+<span class="linenos"> 5 </span>      <span class="nt">"args"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"-y"</span><span class="p">,</span> <span class="s2">"@modelcontextprotocol/server-filesystem"</span><span class="p">,</span> <span class="s2">"./data"</span><span class="p">]</span>
+<span class="linenos"> 6 </span>    <span class="p">},</span>
+<span class="linenos"> 7 </span>    <span class="nt">"company-search"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos"> 8 </span>      <span class="nt">"type"</span><span class="p">:</span> <span class="s2">"http"</span><span class="p">,</span>
+<span class="linenos"> 9 </span>      <span class="nt">"url"</span><span class="p">:</span> <span class="s2">"https://mcp.internal.example.com/search"</span><span class="p">,</span>
+<span class="linenos">10 </span>      <span class="nt">"headers"</span><span class="p">:</span> <span class="p">{</span>
+<span class="linenos">11 </span>        <span class="nt">"Authorization"</span><span class="p">:</span> <span class="s2">"Bearer ${SEARCH_MCP_TOKEN}"</span>
+<span class="linenos">12 </span>      <span class="p">}</span>
+<span class="linenos">13 </span>    <span class="p">}</span>
+<span class="linenos">14 </span>  <span class="p">}</span>
+<span class="linenos">15 </span><span class="p">}</span>
+</pre></figure>
+<p>The stdio server names only a <code>command</code> to spawn, so no <code>type</code> is needed. The HTTP server sets <code>type</code> to <code>http</code> and carries a <code>url</code>. The <code>${SEARCH_MCP_TOKEN}</code> placeholder is resolved from the environment when the config loads, which is the <code>${VARIABLE}</code> substitution that keeps secrets out of the committed file.<a class="fnref" id="fnref7-27" href="#fn7-27"><sup>27</sup></a></p>
+<p>MCP tools follow a fixed naming pattern, <code>mcp__&lt;server&gt;__&lt;tool&gt;</code>, and this is not cosmetic. It lets hooks and permission rules target MCP tools precisely. A hook matcher of <code>mcp__memory__.*</code> (<a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-agentic">Chapter 2</a>) fires on every tool from the <code>memory</code> server without touching others, and the same pattern scopes <code>disallowedTools</code>. Applying a policy to “all tools from one MCP server” uses this same pattern.<a class="fnref" id="fnref7-28" href="#fn7-28"><sup>28</sup></a></p>
+<p>When tools come from several servers, they return data in inconsistent shapes, such as different date formats and different field names. The answer is specific: normalise at the <strong><code>PostToolUse</code> hook layer</strong>, converting dates to ISO 8601, and currencies and status codes to consistent forms, <em>before</em> the data enters the conversation.<a class="fnref" id="fnref7-29" href="#fn7-29"><sup>29</sup></a></p>
+<div class="note warning">
+<p>For inconsistent representations from MCP tools, use a tested conversion at the tool boundary or in a suitable <code>PostToolUse</code> hook. Reject unsupported formats rather than silently guessing. Code makes the conversion repeatable for inputs it handles; it does not establish that the source value is true or that every format has been covered. A prompt instruction cannot replace that validation. The same least-privilege and secret-handling discipline applies to servers themselves: environment variables for credentials, read-only servers that expose no write tools and targeted hooks scoped by server name. Streamable HTTP servers must validate an <code>Origin</code> header when present and reject an invalid origin. A server running locally should bind to localhost to reduce DNS-rebinding exposure; a shared remote service needs a reachable, secured endpoint. Claude Code also applies project-server approval controls, described in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a>.<a class="fnref" id="fnref7-30" href="#fn7-30"><sup>30</sup></a></p>
+</div>
+<h2>Summary</h2>
+<ul>
+<li><strong>A tool declaration is the model-facing contract.</strong> <code>name</code>, <code>description</code> and <code>input_schema</code> explain an available capability; application or server code executes it. Keep the declaration aligned with behaviour so selection does not depend on implementation details the model cannot see.</li>
+<li><strong>Descriptions need purpose and boundaries.</strong> State prerequisites, accepted inputs, outputs and exclusions, with distinctive vocabulary that avoids collisions with neighbouring tools. An MCP server author cannot depend on a particular consumer’s system prompt to supply missing context.</li>
+<li><strong>Misrouting needs diagnosis before prompt expansion.</strong> Improve ambiguous descriptions first, then inspect tool scope, system instructions and examples. Distinguish choosing the wrong available tool from exposing a capability that the agent should never have been able to select.</li>
+<li><strong>A smaller tool surface reduces competing choices.</strong> Split unrelated responsibilities and consolidate operations that serve one coherent task. Deferred loading and tool search can make a large library usable without paying the context cost of presenting every declaration upfront.</li>
+<li><strong>Call control and schema control protect different properties.</strong> <code>tool_choice</code> steers selection, while strict schemas constrain supported input structures. Apply required fields, enums and examples deliberately, then validate returned values and business rules; a well-formed call does not authorise execution.</li>
+<li><strong>Responses should support the next decision.</strong> Return high-signal fields with stable identifiers, prefer filtered searches over exhaustive listings and paginate or truncate large results. Explain how to obtain more data so bounded output does not silently conceal relevant evidence.</li>
+<li><strong>Exploration works best when it narrows progressively.</strong> Glob finds paths, grep finds matching content and bounded reads inspect the relevant passages. Choose user-defined, supplied-schema or server-executed tools according to where execution belongs and what the workflow actually needs.</li>
+<li><strong>Failures need an explicit result contract.</strong> API tool results use <code>is_error</code>; MCP uses <code>isError</code>. Preserve matching identifiers and place tool-result blocks before accompanying text. Empty success means nothing was found; swallowing an exception into that result hides a broken operation.</li>
+<li><strong>Recovery follows cause and replay safety.</strong> Retry transient failures within budget only when another attempt is safe, correct invalid arguments and stop unchanged permission or policy failures. Preserve partial work and reconcile uncertain writes before risking duplicate downstream actions.</li>
+<li><strong>MCP primitives differ by who initiates them.</strong> Tools are model-controlled, resources application-controlled and prompts user-controlled. Resource subscriptions, tool-list change notifications and elicitation support different interactions; confirm the client’s implemented capabilities before depending on any of those protocol mechanisms.</li>
+<li><strong>MCP configuration chooses an audience and transport.</strong> Project definitions can be shared without sharing credentials. Use stdio for suitable local processes and Streamable HTTP for remote services, with least privilege, protected secrets and security controls appropriate to the deployment boundary.</li>
+<li><strong>Normalisation must retain evidence and limits.</strong> Convert heterogeneous tool output at the application boundary or through a suitable post-tool hook. Validate origins and authorisation separately and reject unsupported representations rather than turning an uncertain source value into an apparently authoritative one.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-claude-code">Chapter 4</a> applies these boundaries to Claude Code configuration, reusable skills, planning and unattended development workflows.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>List the five questions a good tool description should answer, and explain why the “when not to use it” clause matters most.</strong></li>
+<li><strong>A synthesis agent keeps calling a search tool it should not use.</strong> Is this a description problem or a scoping problem? Give the fix and explain why the other fix would not work.</li>
+<li><strong>A trace shows both a vague description on a required tool and access to a tool the workflow must never use.</strong> Which change comes first, how would you repair selection and what evidence would justify adding examples?</li>
+<li><strong>Distinguish grep from glob, and write out the incremental exploration pattern for a large unfamiliar codebase.</strong></li>
+<li><strong>What does an absent <code>is_error</code> flag with empty content mean to the model, and how does that differ from <code>is_error: true</code>?</strong></li>
+<li><strong>A read times out, a second call is denied permission and a third query succeeds with no matches.</strong> Classify each, choose the recovery action and explain what <code>is_error</code> does and does not tell the caller.</li>
+<li><strong>Why is silent suppression the worst error-handling anti-pattern?</strong> Why does monitoring not catch it?</li>
+<li><strong>A team of developers needs to share one MCP server on internal infrastructure.</strong> Which transport is correct, and why is stdio unsuitable?</li>
+<li><strong>Two MCP servers return dates in different formats, causing downstream errors.</strong> What is the correct fix, and why is a system-prompt instruction wrong?</li>
+<li><strong>A design needs reusable MCP surface area for three cases: an action the model may decide to call, a database record the host application decides to show and a reusable template the user invokes from the UI.</strong> Which MCP primitive fits each case, and why?</li>
+<li><strong>A pipeline must produce a structured result on every call, but the model sometimes answers in prose instead.</strong> Which <code>tool_choice</code> value fixes this, how does it differ from <code>auto</code> and what does <code>strict</code> add that <code>tool_choice</code> does not?</li>
+<li><strong>An agent over-selects a <code>research_knowledge_base</code> tool whenever the system prompt tells it to “research the customer’s account”.</strong> Name the failure, explain why it happens and give the fix.</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn7-1">Anthropic’s tool-use documentation states that Claude decides when to call a tool based on the user’s request and the tool’s description, and that the description steers selection. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref7-1">↩︎</a></li>
+<li id="fn7-2">Anthropic’s tool-definition documentation specifies the tool definition’s required fields, namely <code>name</code> (matching <code>^[a-zA-Z0-9_-]{1,64}$</code>), <code>description</code> and <code>input_schema</code> (a JSON Schema object); its tool-call handling documentation describes the round trip: the model returns a <code>tool_use</code> content block with <code>id</code>, <code>name</code> and <code>input</code>, and the application replies with a <code>tool_result</code> block carrying the matching <code>tool_use_id</code> and <code>content</code>. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-2">↩︎</a></li>
+<li id="fn7-3">Anthropic’s tool-use documentation sets out what a description must convey, since the model selects from the description and schema rather than from the implementation. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref7-3">↩︎</a></li>
+<li id="fn7-4">Anthropic’s tool-definition documentation recommends writing at least three or four sentences per description (more for complex tools), covering what each parameter means and how it affects behaviour along with caveats and limitations, and states that description quality is by far the most important factor in tool-use performance. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-4">↩︎</a></li>
+<li id="fn7-5">Anthropic’s tool-definition guidance recommends clear, distinct tool names and descriptions so the model can tell tools apart; because tool selection draws on the whole prompt, phrasing in the system prompt that echoes a tool’s name can bias the model towards it. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-5">↩︎</a></li>
+<li id="fn7-6">Anthropic’s tool-use overview documents that supplying tools injects a tool-use system prompt costing input tokens on every request, that forcing a call with <code>tool_choice</code> values <code>any</code> or <code>tool</code> costs slightly more than <code>auto</code>, and that changing <code>tool_choice</code> between requests invalidates cached message blocks while leaving the cached tool definitions and system prompt intact. https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview <a class="back" href="#fnref7-6">↩︎</a></li>
+<li id="fn7-7">Anthropic’s tool-search documentation describes marking tools with deferred loading so their definitions are kept out of the system-prompt prefix until the tool search tool surfaces them on demand, returning the few most relevant tools per query; it reports large reductions in definition tokens while preserving selection accuracy across large tool libraries, and notes that the search tool itself must not be deferred. https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool <a class="back" href="#fnref7-7">↩︎</a></li>
+<li id="fn7-8">Anthropic’s tool-definition documentation describes the optional <code>input_examples</code> field (an array of concrete example inputs that must validate against the tool’s <code>input_schema</code>), recommended for tools with complex, nested or format-sensitive parameters. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-8">↩︎</a></li>
+<li id="fn7-9">Anthropic’s strict tool use documentation states that setting <code>strict: true</code> guarantees Claude’s tool inputs match the JSON Schema exactly through grammar-constrained sampling, preventing missing parameters and type mismatches; it also documents schema constraints such as <code>enum</code>, <code>required</code> and per-parameter <code>description</code>. https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use <a class="back" href="#fnref7-9">↩︎</a></li>
+<li id="fn7-10">Anthropic’s tool-definition documentation describes the <code>tool_choice</code> parameter and its four values: <code>auto</code> (the default with tools), <code>any</code>, <code>tool</code> and <code>none</code>. It notes that <code>any</code> and <code>tool</code> prefill the assistant message to force a tool call and are not compatible with extended thinking. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-10">↩︎</a></li>
+<li id="fn7-11">Anthropic’s tool-definition documentation recommends designing tool responses to return only high-signal information, using semantic, stable identifiers such as slugs or UUIDs rather than opaque internal references, and including only the fields the model needs. https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools <a class="back" href="#fnref7-11">↩︎</a></li>
+<li id="fn7-12">Anthropic’s tool-use reference distinguishes three execution categories: user-defined client tools (you write the schema and execute the call), Anthropic-schema client tools such as <code>bash</code>, <code>text_editor</code>, <code>computer</code> and <code>memory</code> (Anthropic publishes the schema, your application executes and the trained-in signatures improve reliability), and server-executed tools such as <code>web_search</code>, <code>web_fetch</code> and <code>code_execution</code> (Anthropic runs the code and returns the result). https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference <a class="back" href="#fnref7-12">↩︎</a></li>
+<li id="fn7-13">Anthropic’s Claude Code tools reference documents the built-in tools: Grep searches file contents while Glob matches file names and paths; Read returns contents with line numbers and supports <code>offset</code>/<code>limit</code> and images and PDFs; Write creates or overwrites a file and requires reading an existing file first; Edit performs exact string replacement at a unique match; and Bash runs shell commands with the working directory carrying over between calls. https://code.claude.com/docs/en/tools-reference <a class="back" href="#fnref7-13">↩︎</a></li>
+<li id="fn7-14">Anthropic’s tool-call handling documentation documents the <code>tool_result</code> fields (<code>tool_use_id</code>, optional <code>content</code>, optional <code>is_error</code>), notes that an empty result is valid and states that tool_result blocks must come first in the content array before any text or the request returns a 400 error. https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls <a class="back" href="#fnref7-14">↩︎</a></li>
+<li id="fn7-15">Anthropic’s parallel tool-use documentation states that when Claude emits several <code>tool_use</code> blocks in one turn, each requires a matching <code>tool_result</code> and all results must be returned together in a single user message; returning them across separate user messages reduces Claude’s future parallel tool calls. A tool that was not executed still receives a <code>tool_result</code> marked <code>is_error: true</code>. https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use <a class="back" href="#fnref7-15">↩︎</a></li>
+<li id="fn7-16">Anthropic’s tool-call handling documentation states that when a tool request is invalid or missing parameters, Claude retries two or three times with corrections before apologising to the user, and recommends instructive error messages returned with <code>is_error: true</code>. https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls <a class="back" href="#fnref7-16">↩︎</a></li>
+<li id="fn7-17">Anthropic’s Agent SDK custom-tools documentation describes in-process MCP tools and their two error paths: an uncaught exception in a tool handler stops the agent loop and fails the <code>query</code>, whereas catching the failure and returning <code>isError: true</code> keeps the loop alive so the model can retry, switch tool or explain. It also documents that tools annotated <code>readOnlyHint: true</code> are the ones eligible to run concurrently, and that annotations are advisory metadata rather than enforcement. https://code.claude.com/docs/en/agent-sdk/custom-tools <a class="back" href="#fnref7-17">↩︎</a></li>
+<li id="fn7-18">Anthropic’s error reference distinguishes invalid requests, permission denials and temporary server errors, and describes backoff for transient failures. These HTTP errors concern API requests rather than the application-defined error content of business tools. https://platform.claude.com/docs/en/api/errors <a class="back" href="#fnref7-18">↩︎</a></li>
+<li id="fn7-19">RFC 9110, section 9.2.2, distinguishes idempotent retry from unsafe repetition and requires a basis for automatically retrying a non-idempotent request. Application-level replay decisions must respect the actual operation’s semantics. https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2 <a class="back" href="#fnref7-19">↩︎</a></li>
+<li id="fn7-20">Anthropic’s tool-call handling documentation advises treating tool-result content from outside sources as untrusted and keeping it inside <code>tool_result</code> blocks rather than system or user text to limit indirect prompt injection. https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls <a class="back" href="#fnref7-20">↩︎</a></li>
+<li id="fn7-21">The Model Context Protocol architecture overview defines the three server primitives: tools (executable functions), resources (contextual data sources) and prompts (reusable interaction templates), and describes tool discovery via the <code>tools/list</code> method at session start; the resources specification additionally defines subscriptions, where a server sends <code>notifications/resources/updated</code> only to clients that have subscribed to a resource. https://modelcontextprotocol.io/docs/learn/architecture <a class="back" href="#fnref7-21">↩︎</a></li>
+<li id="fn7-22">The Model Context Protocol elicitation specification lets a server request input from the user mid-interaction, with form mode for structured non-sensitive data rendered by the client from a flat schema and URL mode for sensitive interactions (such as OAuth, payment or credentials) handled out-of-band; servers must not request secrets through form mode. https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation <a class="back" href="#fnref7-22">↩︎</a></li>
+<li id="fn7-23">The Model Context Protocol tools specification documents tool annotations (<code>readOnlyHint</code>, <code>destructiveHint</code>, <code>idempotentHint</code> and <code>openWorldHint</code>), which clients must treat as untrusted unless the server is trusted, and an optional <code>outputSchema</code> against which servers return validated <code>structuredContent</code>. https://modelcontextprotocol.io/docs/concepts/tools <a class="back" href="#fnref7-23">↩︎</a></li>
+<li id="fn7-24">Anthropic’s Agent SDK custom-tools documentation describes the tool handler contract that an annotation must stay faithful to. https://code.claude.com/docs/en/agent-sdk/custom-tools <a class="back" href="#fnref7-24">↩︎</a></li>
+<li id="fn7-25">Anthropic’s Claude Code MCP documentation describes the <code>.mcp.json</code> configuration shape, with <code>command</code>/<code>args</code> for stdio servers and <code>type</code> and <code>url</code> for HTTP servers, and documents <code>${VAR}</code> environment-variable expansion that keeps secrets out of the committed file. https://code.claude.com/docs/en/mcp <a class="back" href="#fnref7-25">↩︎</a></li>
+<li id="fn7-26">The Model Context Protocol architecture overview describes the stdio transport for local processes on the same machine, typically serving a single client, and the Streamable HTTP transport for remote servers reached by many clients. https://modelcontextprotocol.io/docs/learn/architecture <a class="back" href="#fnref7-26">↩︎</a></li>
+<li id="fn7-27">Anthropic’s Claude Code MCP documentation documents <code>${VAR}</code> environment-variable expansion, resolved when the configuration loads. https://code.claude.com/docs/en/mcp <a class="back" href="#fnref7-27">↩︎</a></li>
+<li id="fn7-28">Anthropic’s hooks documentation documents the <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> naming convention and that a hook matcher such as <code>mcp__memory__.*</code> targets every tool from one server; the same tool names scope permission and <code>disallowedTools</code> rules. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref7-28">↩︎</a></li>
+<li id="fn7-29">Anthropic’s hooks documentation documents the <code>PostToolUse</code> event, which runs after a tool call, and supports matchers including the <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> pattern, making it the deterministic layer at which to normalise tool output. https://code.claude.com/docs/en/hooks <a class="back" href="#fnref7-29">↩︎</a></li>
+<li id="fn7-30">The MCP transports specification requires validation of an Origin header when present and recommends localhost binding for locally running servers to reduce DNS-rebinding risk. https://modelcontextprotocol.io/specification/2025-11-25/basic/transports <a class="back" href="#fnref7-30">↩︎</a></li>
+</ol></section>
+
+</body></html>

@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 15. Stakeholder Communication &amp;amp; Lifecycle Management</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 15. Stakeholder Communication &amp; Lifecycle Management</h1>
+<figure><img src="images/ch15-chapter-illustration.png" alt=""/></figure>
+<p>The Professional architect role is not only technical design. It is translation. Stakeholders describe outcomes, risks, budgets, deadlines and frustrations. Engineers need requirements, boundaries, APIs, tests, deployment plans and ownership. Governance teams need evidence. Operators need runbooks. The architect turns those different languages into one system design.</p>
+<p>This chapter covers the human and lifecycle side of CCAR-P: structured discovery, communication of trade-offs, feedback loops, documentation, handoff, monitoring and iteration. The technical chapters before this one explain what a Claude system can be. This chapter explains how the organisation agrees what it should be, builds it, learns from it and keeps it aligned after launch.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Conduct structured discovery and requirement gathering for Claude systems</li>
+<li>Justify a level of architectural complexity from the discovery signal that warrants it</li>
+<li>Communicate architectural decisions and trade-offs to technical and non-technical stakeholders</li>
+<li>Price all four cost terms — tokens, infrastructure, latency and human review — so that optimisation is aimed at the dominant one</li>
+<li>Manage stakeholder feedback loops and expectation alignment, including SLAs</li>
+<li>Separate an indicator from an objective from an agreement, and negotiate a target the pipeline can honour</li>
+<li>Document architectures and provide implementation guidance</li>
+<li>Support lifecycle phases from discovery through design, handoff, monitoring and iteration</li>
+<li>Control change to the engagement as well as to the system, and communicate an incident to the audience and on the clock its severity demands</li>
+</ul>
+<h2>Structured Discovery</h2>
+<p>Discovery determines whether the problem is suitable for Claude and what success would mean. Skipping discovery creates two failure modes: the system solves the wrong problem, or it solves a real problem without the controls needed for production.</p>
+<p>Begin with the workflow, not the model. Ask what work happens today, who does it, what inputs they use, what decisions they make, what tools they touch, what errors matter and what outcome the organisation wants to improve. The customer-support use-case guide is useful because it starts with interaction shape, tasks and success criteria rather than prompt text,<a class="fnref" id="fnref20-1" href="#fn20-1"><sup>1</sup></a> as does the ticket-routing guide for a classification workload.<a class="fnref" id="fnref20-2" href="#fn20-2"><sup>2</sup></a></p>
+<p><strong>Table 15-1. Structured-discovery areas</strong></p>
+<table>
+<thead>
+<tr><th>Discovery area</th><th>Questions</th></tr>
+</thead>
+<tbody>
+<tr><td>Business goal</td><td>What outcome improves: speed, cost, quality, availability, scale, consistency or experience?</td></tr>
+<tr><td>Current process</td><td>Who performs the task today, with which systems and where are the bottlenecks?</td></tr>
+<tr><td>Inputs</td><td>What data arrives, in what format, from which source and with what quality problems?</td></tr>
+<tr><td>Decisions</td><td>Which decisions are routine, ambiguous, high-risk or irreversible?</td></tr>
+<tr><td>Constraints</td><td>What policies, laws, latency targets, budget, data boundaries and approvals apply?</td></tr>
+<tr><td>Success</td><td>Which metrics prove value and which failures block launch?</td></tr>
+<tr><td>Ownership</td><td>Who owns product behaviour, data, tools, prompts, evaluation, operations and compliance?</td></tr>
+</tbody>
+</table>
+<p>Discovery is not only questions. It also produces a concrete picture of the ideal interaction: the actual words of a good end-to-end exchange, written out rather than described in the abstract. Tone, response length and level of detail then become explicit requirements rather than things discovered late. That worked interaction decomposes into discrete tasks, each of which can be separately evaluated, which is what connects discovery to the evaluation plan.</p>
+<p>Claude is strongest where language understanding, synthesis, transformation, reasoning and tool use reduce work that is otherwise repetitive or hard to scale. It is weaker in four situations:</p>
+<ul>
+<li>where the problem is already deterministic;</li>
+<li>where the needed data is unavailable;</li>
+<li>where the organisation cannot tolerate residual uncertainty; or</li>
+<li>where the task is really a policy decision disguised as automation.</li>
+</ul>
+<p>A feasibility assessment does not force Claude into every workflow. It identifies the part of the workflow where Claude adds value and keeps deterministic systems responsible for deterministic controls.</p>
+<p>Two decisions follow from feasibility. The first is a gate: proceed with Claude only when several indicators of language-shaped work are strongly present — a high volume of semantically varied inputs, categories or policies that evolve, a need for interpretable reasoning or multilingual and multimodal coverage — and no disqualifying factor rules it out. Deterministic rules that already suffice, zero tolerance for residual error with no human review possible and a fixed unambiguous taxonomy are all signals to recommend a simpler solution rather than an LLM.</p>
+<p>The second decision is how much architectural complexity the problem warrants. The Professional default is to start with the simplest design that can meet the success criteria and to escalate only when measurement shows the simpler design cannot meet the bar. The escalation ladder runs through recognisable rungs, each justified by a specific discovery signal rather than by ambition:</p>
+<p><strong>Table 15-2. The complexity-escalation ladder</strong></p>
+<table>
+<thead>
+<tr><th>Rung</th><th>Discovery signal that justifies it</th></tr>
+</thead>
+<tbody>
+<tr><td>Single well-engineered call</td><td>The task fits one prompt with no external knowledge or steps.</td></tr>
+<tr><td>Call plus retrieval</td><td>Answers depend on a corpus too large or too fresh to inline.</td></tr>
+<tr><td>Prompt chaining</td><td>The work is a fixed sequence of dependent subtasks.</td></tr>
+<tr><td>Routing</td><td>Inputs fall into distinct categories that need different handling.</td></tr>
+<tr><td>Parallelisation</td><td>Independent subtasks can run at once, or several votes improve reliability.</td></tr>
+<tr><td>Orchestrator-workers</td><td>The subtasks cannot be predicted at design time and must be planned per input.</td></tr>
+<tr><td>Evaluator-optimiser</td><td>Output quality improves measurably when a second pass critiques and revises the first.</td></tr>
+<tr><td>Autonomous agent</td><td>The path is open-ended and the model must decide its own next step against a goal.</td></tr>
+</tbody>
+</table>
+<p>Discovery therefore produces not just a candidate architecture but a recommended starting point, with documented reasons why lower-complexity designs are insufficient. Choosing an agentic architecture before evidence justifies it trades latency and cost for capability the workflow may not need.</p>
+<h2>Requirements That Matter</h2>
+<p>Requirements for Claude systems need more than user stories. They must define inputs, outputs, context, authority, quality, risk and lifecycle.</p>
+<p><strong>Table 15-3. Requirement types for a Claude system</strong></p>
+<table>
+<thead>
+<tr><th>Requirement type</th><th>Example</th></tr>
+</thead>
+<tbody>
+<tr><td>Functional</td><td>The assistant routes tickets to one of eight queues and creates an escalation note when needed.</td></tr>
+<tr><td>Data</td><td>The assistant may read ticket text, customer tier and product metadata, but not payment details.</td></tr>
+<tr><td>Tool</td><td>The assistant may create tickets and add comments; it may not delete records or issue refunds.</td></tr>
+<tr><td>Quality</td><td>Queue accuracy must meet the held-out threshold, with higher recall for critical categories.</td></tr>
+<tr><td>Latency</td><td>Routine routing must meet the P95 target during peak traffic.</td></tr>
+<tr><td>Cost</td><td>Cost per completed case must fit the support-unit budget.</td></tr>
+<tr><td>Safety</td><td>Legal threats, vulnerable-customer issues and suspected fraud must escalate.</td></tr>
+<tr><td>Security</td><td>Tenant boundaries and role permissions must be enforced before retrieval or tool execution.</td></tr>
+<tr><td>Operations</td><td>Logs, dashboards, owner rotation and rollback process must be defined before launch.</td></tr>
+</tbody>
+</table>
+<p>Good requirements remove ambiguity. “Answer policy questions accurately” becomes “answer using the current policy corpus, cite supporting passages, refuse unsupported legal advice and escalate employee-relations cases”. “Improve developer productivity” becomes “reduce time to create tested migration PRs while preserving code-review standards and CI pass rate”.</p>
+<p>Requirements should also name what the system will not do. Scope boundaries are design controls. A support assistant that does not negotiate bespoke contracts, a coding assistant that does not push directly to main and an HR assistant that does not make employment decisions are easier to govern than systems whose limits are implied.</p>
+<p>One discovery artefact does more work than the rest: a traceability matrix that links every decomposed task to the criterion that judges it, the grading method that measures it and the architecture element it drives.</p>
+<p><strong>Table 15-4. The traceability matrix</strong></p>
+<table>
+<thead>
+<tr><th>Task</th><th>Success criterion</th><th>Grading method</th><th>Architecture implication</th></tr>
+</thead>
+<tbody>
+<tr><td>Answer product questions</td><td>Factually correct against the knowledge base</td><td>Exact-match or citation check against source</td><td>RAG pipeline over the product corpus</td></tr>
+<tr><td>Route to a queue</td><td>Correct queue on the held-out set</td><td>Confusion matrix</td><td>Routing over a defined taxonomy</td></tr>
+<tr><td>Escalate legal threats</td><td>High recall on the legal-threat slice</td><td>Risk-slice evaluation</td><td>Deterministic escalation gate</td></tr>
+</tbody>
+</table>
+<p>Each row becomes one evaluation unit, so a requirement that cannot be traced to a grading method is a requirement the evaluation will silently fail to test. The full output of discovery should include this matrix alongside a process map, task decomposition, risk register, success criteria, candidate architecture, data-flow map and open questions. If those artefacts feel heavy, remember that they prevent expensive late-stage reversals.</p>
+<h2>Communicating Trade-Offs</h2>
+<p>Architectural decisions affect different stakeholders differently. Engineering may care about implementation complexity. Product may care about user experience. Security may care about least privilege. Finance may care about cost per case. Executives may care about measurable business value. The architect’s job is not to hide trade-offs, but to present them in language each audience can act on.</p>
+<p><strong>Table 15-5. Trade-offs by audience</strong></p>
+<table>
+<thead>
+<tr><th>Trade-off</th><th>Engineering view</th><th>Business view</th></tr>
+</thead>
+<tbody>
+<tr><td>Stronger model</td><td>Higher latency and cost, possibly simpler prompt and fewer fallbacks</td><td>Better quality on hard cases, but more expensive at scale.</td></tr>
+<tr><td>Human review</td><td>More workflow states and queues</td><td>Lower risk for consequential actions, slower completion.</td></tr>
+<tr><td>RAG</td><td>Indexing, retrieval, freshness, permissions, evaluation</td><td>Answers can use current internal knowledge, but quality depends on corpus health.</td></tr>
+<tr><td>Prompt caching</td><td>Prefix discipline and invalidation monitoring</td><td>Lower repeated-context cost when usage patterns are stable.</td></tr>
+<tr><td>Progressive discovery</td><td>More tool calls and retrieval design</td><td>Lower upfront cost and better focus for large corpora.</td></tr>
+<tr><td>Least-privilege tools</td><td>More role and workflow modelling</td><td>Smaller blast radius and clearer accountability.</td></tr>
+</tbody>
+</table>
+<p>A good decision record states the context, decision, alternatives, consequences, evidence and owner. It does not pretend the chosen path has no downside. Here are three support-assistant decisions in that form:</p>
+<p><strong>Table 15-6. Example decision record</strong></p>
+<table>
+<thead>
+<tr><th>Decision</th><th>Rationale</th><th>Consequence</th></tr>
+</thead>
+<tbody>
+<tr><td>Route routine tickets to a faster model and ambiguous tickets to a stronger model</td><td>Held-out evaluation shows routine accuracy is stable while ambiguous cases need deeper reasoning</td><td>Monitoring must track route distribution and escalation misses.</td></tr>
+<tr><td>Use RAG instead of loading the whole knowledge base</td><td>Corpus is large, changes daily and has access-control boundaries</td><td>Retrieval quality, freshness and tenant filtering become launch gates.</td></tr>
+<tr><td>Require approval for high-value refunds</td><td>Financial and customer-risk consequences are high</td><td>Some requests take longer, and reviewer capacity becomes part of SLA planning.</td></tr>
+</tbody>
+</table>
+<p>A single recommendation is weaker than a menu. Present two or three options — a conservative one, a balanced one and a premium one. Give each its projected monthly cost at real volume, its latency, its expected quality from evaluation and its reversibility, then flag the one you recommend and why. Most Claude decisions are highly reversible, a model swap being immediate, so naming the switching cost defuses the fear of lock-in.</p>
+<p>Where a decision turns on break-even, show the assumptions. <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-models-prompting-context">Chapter 9</a> demonstrates why a second use can recover one cache-write premium but fail to recover another. Forecast writes and hits at projected traffic, including idle periods and releases. A stronger model is financially preferable only when measured savings elsewhere, such as reduced review or rework, exceed its additional cost while quality and mandatory controls still pass.</p>
+<p>A stakeholder cost model must include the whole workflow: cache writes and reads, uncached input, output, paid tools, infrastructure, review and rework. Price reviewer time using observed minutes per case and the relevant staffing cost; do not assume it dominates every workload. Report cost per completed acceptable case alongside latency and quality. Where latency has a financial consequence, state how it is valued rather than silently treating seconds as money.</p>
+<p>For an original illustrative comparison, suppose a workflow costs 1,000 units per reporting period, of which the repeated prefix accounts for 200 and all other costs account for 800. A measured 50 per cent reduction in prefix cost saves 100 units, taking the total to 900: a 10 per cent workflow saving, not 50 per cent. If extra review or cache warm-up adds 120 units, the total instead becomes 1,020, a 2 per cent increase. Hold workload volume and quality requirements constant when presenting that comparison.</p>
+<p>The consequence for design is that <strong>the agent’s output format is a cost decision, not a presentation one</strong>. A hedged, prose-shaped verdict forces the reviewer to reconstruct the reasoning before they can act on it, and “further investigation may be warranted” costs the full price of a review while deciding nothing. The same judgement rendered as a structured verdict is checkable at a glance. Each of these goes in its own field:</p>
+<ul>
+<li>the decision;</li>
+<li>the evidence it rests on;</li>
+<li>the confidence; and</li>
+<li>the specific thing a human must resolve.</li>
+</ul>
+<p>This is what makes the structured output of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> an economic lever rather than a convenience, and it makes reviewer-facing legibility a requirement to gather during discovery alongside latency and accuracy.</p>
+<p>It also sets the order of attack when a reviewed workload costs too much. Reduce the review burden first, by raising precision so fewer cases escalate needlessly and by making each escalation faster to adjudicate, and only then consider the model tier. Reaching for a cheaper model while the review queue is the bottleneck optimises the smallest term in the sum and usually enlarges the largest.</p>
+<p>Presenting a trade-off to a non-technical sponsor means translating each technical metric into an impact they can weigh. The translation is a discrete step, and doing it explicitly stops the conversation stalling on vocabulary:</p>
+<p><strong>Table 15-7. Translating metrics into stakeholder impact</strong></p>
+<table>
+<thead>
+<tr><th>Technical metric</th><th>Impact a stakeholder can act on</th></tr>
+</thead>
+<tbody>
+<tr><td>Cost per token by model</td><td>Cost per completed case at projected monthly volume.</td></tr>
+<tr><td>Retrieval recall at k</td><td>Wrong answers or unnecessary escalations avoided per hundred queries.</td></tr>
+<tr><td>Hallucination rate</td><td>Complaint volume and regulatory exposure.</td></tr>
+<tr><td>Reasoning effort or model tier</td><td>Accuracy on the hard cases, priced against the cost of an error.</td></tr>
+<tr><td>End-to-end latency</td><td>Abandonment risk and perceived responsiveness.</td></tr>
+</tbody>
+</table>
+<p>The reasoning-effort setting deserves a place in that conversation, because it is the cheapest lever and the one stakeholders least expect. Effort changes how much the model thinks without touching the prompt, the model or the architecture. It is the first thing to raise when quality falls short and the last thing to cut blindly for cost. Raise it before redesigning the prompt or adding a second model call, and step it back down only when evaluation confirms the lower level holds. It affects every token the model produces, including tool calls, so its cost and quality effects are real and measurable.<a class="fnref" id="fnref20-3" href="#fn20-3"><sup>3</sup></a></p>
+<p>The characteristic trap is technical over-communication. “We will use a hybrid dense-sparse retrieval pipeline with reranking” may be correct for engineers. For executives, say “we are choosing a retrieval design that finds exact policy terms and semantically related guidance, then double-checks relevance before the model answers”. The content is the same, but the audience can understand why it matters.</p>
+<h2>Feedback Loops and SLAs</h2>
+<p>Stakeholder alignment is not achieved in one workshop. It is maintained through feedback loops. Evaluation results, user feedback, reviewer overrides, support metrics, cost dashboards, incidents and SLA reports all become inputs to design.</p>
+<h3>Indicators, Objectives and Agreements</h3>
+<p>Three terms sit underneath that word, and keeping them apart prevents most of the confusion in this area:</p>
+<ul>
+<li>A <strong>service level indicator</strong> is the measurement itself: P95 latency, escalation recall, cost per completed case.</li>
+<li>A <strong>service level objective</strong> is a target set against that measurement, such as answering 99 per cent of routine questions within two seconds.</li>
+<li>A <strong>service level agreement</strong> is a contract that commits to one or more objectives and attaches a consequence to missing them, whether a credit, a penalty or another remedy.</li>
+</ul>
+<p>The chain runs indicator, then objective, then agreement.</p>
+<p>The test that separates the last two is short: ask what happens if the number is missed. Where nothing follows, the commitment is an objective however contractual the document sounds. A stated uptime figure with no remedy clause is an internal target that a stakeholder has mistaken for a guarantee, and the architect should say so before anyone relies on it.</p>
+<p>SLAs should be multidimensional. A Claude system can meet response-time targets while failing safety, or meet accuracy targets while becoming too expensive. Choose the dimensions that reflect the workflow.</p>
+<p><strong>Table 15-8. Multidimensional SLA categories</strong></p>
+<table>
+<thead>
+<tr><th>SLA category</th><th>Example measurement</th></tr>
+</thead>
+<tbody>
+<tr><td>Quality</td><td>Routing accuracy, citation support, extraction completeness, reviewer acceptance.</td></tr>
+<tr><td>Latency</td><td>P95 response time, time to first token, tool latency, review queue time.</td></tr>
+<tr><td>Cost</td><td>Cost per completed case, cache hit rate, cost by route and tenant.</td></tr>
+<tr><td>Safety</td><td>Escalation recall, unsafe-output rate, jailbreak success rate, human override rate.</td></tr>
+<tr><td>Availability</td><td>Error rate, rate-limit incidents, tool availability, fallback success.</td></tr>
+<tr><td>Experience</td><td>CSAT, deflection rate, task completion, user correction rate.</td></tr>
+</tbody>
+</table>
+<p>Turning a stakeholder’s intent into an SLA runs through four stages:</p>
+<ol>
+<li>Elicit the intent in business terms.</li>
+<li>Quantify each intent into a named, measurable dimension, using the SMART discipline so that “safe outputs” becomes “fewer than 0.1 per cent of outputs flagged under the moderation rubric” and “fast” becomes a stated P95.</li>
+<li>Negotiate achievability against the evidence.</li>
+<li>Prioritise the dimensions into hard constraints and soft targets.</li>
+</ol>
+<p>SMART’s <em>achievable</em> property is the lever the negotiation turns on. A target that exceeds what the model family can reach is not a stretch goal; it is a guaranteed breach.</p>
+<h3>Negotiating a Target the Pipeline Can Honour</h3>
+<p>Targets in an SLA are negotiated, not asserted. A defensible threshold is calibrated against evidence. Measure what the current best prompt and model actually achieve on a representative set, which is the baseline. Establish what a stronger configuration could reach and at what cost and latency, which is the ceiling. Then agree an operating point between them that respects the workflow’s cost and latency limits. This grounding prevents two failures: a target set below what the system already delivers, which wastes capability, and an aspirational target above what the model family can reach, which guarantees a breach and erodes trust.</p>
+<p>Sometimes the negotiation ends with a number the pipeline cannot reach. A stakeholder demands a two-second response; retrieval, a reasoning-heavy model and two tool calls make four seconds the honest floor. Promising the two seconds guarantees a breach, and refusing without an alternative leaves the stakeholder with nothing.</p>
+<p>The defensible move has three parts.</p>
+<ol>
+<li>Present the latency breakdown, so the demand meets the evidence: how much time goes to retrieval, to model generation, to tool calls and to any review queue, and which of those is the binding constraint.</li>
+<li>Negotiate an SLA the pipeline can honour against that breakdown, applying the levers that shift it — model tiering for speed-sensitive routes, prompt caching for repeated prefixes and decomposition of long work into parallel parts.</li>
+<li>Improve perceived speed even where total completion time is fixed, by streaming output and showing progress.</li>
+</ol>
+<p>Streaming is what makes the third part concrete. A non-streaming request returns nothing until the whole response is generated; a streaming request emits content progressively as it is produced.<a class="fnref" id="fnref20-4" href="#fn20-4"><sup>4</sup></a> Time to first token, the elapsed time from sending the request to the first piece of content arriving, therefore becomes a separate, measurable SLA dimension from end-to-end completion time. A four-second answer that begins appearing after 700 milliseconds feels responsive; the same four-second answer delivered as a single block after a blank pause feels slow.</p>
+<p>The same logic covers agentic work whose completion time is inherently long. Surfacing which step is running, and what has been produced so far, turns an opaque wait into visible progress.</p>
+<p>None of this makes the system faster, and the architect should say so plainly rather than let streaming be mistaken for an optimisation. It changes what the wait feels like, which is often what the stakeholder was asking for.</p>
+<h3>Hard Constraints and Soft Targets</h3>
+<p>Not every dimension carries equal weight. Separate hard constraints from soft targets. A hard constraint — a safety threshold, escalation recall, a tenant-isolation guarantee — must pass before the system ships and triggers incident response if it breaks. A soft target such as P95 latency or cost per case should be met for stakeholder satisfaction but drives an optimisation backlog rather than a rollback when it slips. This split lets a system launch on its must-pass guarantees while it continues to improve the rest.</p>
+<p>That split is the same distinction arriving from the delivery side. A hard constraint is an objective with a consequence attached, which is what makes it an SLA dimension; a soft target is an objective without one. Deciding which dimensions carry consequences is therefore the same decision as deciding what the agreement commits to.</p>
+<p>Every dimension is a distributional commitment, not a per-case guarantee. Because the model is non-deterministic, the same input can vary between runs, so an SLA is expressed as a P95 or an aggregate rate over a distribution, never as a promise about any single request. A stakeholder who expects a per-case guarantee has misread the contract, and the architect should correct that expectation before it becomes a grievance. The SLA defines how the system handles the awkward tail of inputs, not that the tail never occurs.</p>
+<p>A latency SLA in particular means nothing until it names its assumptions. Latency depends on the model, the reasoning effort, the input size and the cache hit rate, and it is measured at a chosen point that must be stated: time to first token, total completion time and per-output-token rate are three different numbers. A commitment that omits the model, the effort level and which of those it measures is not a commitment anyone can hold, because changing any of them changes the figure. Promising sub-second latency on the largest model at high effort is the canonical version of this mistake.</p>
+<h3>Feedback Layers and Reporting</h3>
+<p>Commitments made this carefully still decay unless something keeps checking them, which is what the feedback loops around them are for. The feedback model has three layers:</p>
+<p><strong>Table 15-9. The three feedback layers</strong></p>
+<table>
+<thead>
+<tr><th>Layer</th><th>Cadence</th><th>Audience</th></tr>
+</thead>
+<tbody>
+<tr><td>Automated evaluation</td><td>Every prompt, model, tool or retrieval change</td><td>Engineering and product.</td></tr>
+<tr><td>Expert review</td><td>Scheduled sampling and high-risk escalations</td><td>Domain experts, safety, compliance.</td></tr>
+<tr><td>Stakeholder reporting</td><td>Weekly, monthly or release cadence</td><td>Product, operations, executives, governance.</td></tr>
+</tbody>
+</table>
+<p>Report progress as direction of travel, not just absolute numbers. A delta scorecard, showing each dimension’s previous value, current value and movement towards its target, keeps stakeholders confident during long iteration cycles and shows which dimensions are converging and which still need investment. Presenting only final results, or only a single cherry-picked example, erodes trust; aggregate statistics from a large automated evaluation run are stronger evidence than a handful of hand-picked cases.</p>
+<p>Feedback must produce action:</p>
+<ul>
+<li>A reviewer correction should become a labelled test case.</li>
+<li>A repeated SLA breach should become optimisation work.</li>
+<li>A cluster of user complaints should trigger discovery.</li>
+<li>A policy update should trigger retrieval refresh and regression evaluation.</li>
+</ul>
+<p>Recording feedback without turning it into backlog items is theatre.</p>
+<p>Expectation alignment also means saying what the system cannot promise. Claude can reduce handle time, improve coverage and provide consistent first-pass assistance. It cannot guarantee zero errors. A well-designed workflow states which errors are tolerable, which are escalated and which block automation.</p>
+<h2>From API Limits to SLA Commitments</h2>
+<p>The Professional layer over Foundations is knowing that the platform’s own numbers are not SLA guarantees. A published rate limit is a ceiling on what the workload may consume, not a floor the platform promises to sustain, and the two are easy to confuse. Token-bucket replenishment and acceleration limits mean rejections can occur below the stated ceiling on a sharp ramp. A defensible throughput commitment therefore sits below the measured sustained P95 with margin, holds only while the workload stays on its current tier and is never the raw ceiling. Committing the published ceiling as a throughput SLA is promising capacity the platform does not underwrite.<a class="fnref" id="fnref20-5" href="#fn20-5"><sup>5</sup></a></p>
+<p>Availability is not one number either, and lumping its parts into a single error rate hides the diagnosis. Four signals that look alike in a raw error count mean different things:</p>
+<p><strong>Table 15-10. Availability signals and what they mean</strong></p>
+<table>
+<thead>
+<tr><th>Signal</th><th>What it actually is</th></tr>
+</thead>
+<tbody>
+<tr><td><code>max_tokens</code> truncation</td><td>A quality failure, not an outage: the response arrived but was cut short.</td></tr>
+<tr><td><code>refusal</code></td><td>A policy decision on a successful response, not downtime.</td></tr>
+<tr><td>Rejection for exceeding your allocation</td><td>A capacity limit you set, not a platform fault.</td></tr>
+<tr><td>Server error in the platform’s own range</td><td>The only true platform-availability failure of the four.</td></tr>
+</tbody>
+</table>
+<p>The table therefore names four commitments where a single error rate showed one:</p>
+<ul>
+<li><strong>Functional availability.</strong> Whether a response arrived at all, which only the server-error row breaks.</li>
+<li><strong>Full-quality availability.</strong> Whether it arrived complete, which truncation breaks without touching the first.</li>
+<li><strong>Refusal rate.</strong> How often a policy decision is returned on an otherwise successful response.</li>
+<li><strong>False-refusal budget, with a model-fallback strategy.</strong> Its own dimension again, and the one most often folded into the others.</li>
+</ul>
+<h3>Caching, Batching and Tenant Partitioning</h3>
+<p>Caching and batching each change the shape of a commitment. Cached input tokens do not count against the input-token-per-minute limit for most models, so a high hit rate multiplies effective throughput. But the SLA must commit to the uncached, worst-case figure and name the cache-hit assumption explicitly, so a degraded cache is a known risk rather than a silent breach. Batch work has a different SLA shape again: fast typical completion is not a guarantee, and expiry at 24 hours is not a promise that every result succeeds by then. Any completion commitment needs measured throughput, partial-result handling and a budget for retries or a suitable fallback.<a class="fnref" id="fnref20-6" href="#fn20-6"><sup>6</sup></a></p>
+<p>Where the same platform serves several tenants, workspaces give each its own rate and cost isolation, which is what makes per-tenant SLAs possible. The trap is that workspace limits are sub-partitions of the organisation ceiling, not additions to it. If the committed workspace SLAs sum to more than the organisation can supply at simultaneous peak, the organisation limit binds and the commitments are undeliverable regardless of the per-workspace numbers. Size the tenant tiers so their combined peak stays within the organisation ceiling.</p>
+<p>SLA compliance is instrumented from the response itself. Record the available rate-limit headroom and reset headers, and honour a retry delay when the rejected request supplies one. As <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-integration">Chapter 10</a> explains, a spend-cap rejection is not a temporary rate limit that waiting alone resolves. The available headers and error details, logged alongside <code>stop_reason</code> and latency, are evidence of SLA health. A spike in rejections is a leading indicator of a breach rather than a lagging one, so the alert fires on falling headroom before the ceiling bites.</p>
+<h3>Error Budgets and Escalation Boundaries</h3>
+<p>Headroom has a name once it is quantified. The <strong>error budget</strong> is the failure allowance an objective implies over a stated window: a 99.9 per cent target permits a tenth of a per cent of that window to fail. Its use is as a spending decision rather than a report. While budget remains, it can be spent on releases, migrations and model changes. Once it is exhausted, work moves to reliability until the window resets.</p>
+<p>Two consequences follow. First, hold the <strong>internal objective tighter than the figure in the contract</strong>, so that reacting and breaching are separate events rather than the same one, and so that stakeholders do not come to rely on performance nobody promised. Second, derive the budget from that internal objective, never from the contractual number. A budget calculated against the contract is only exhausted at the moment the contract has already been missed, which destroys the warning the budget exists to give.</p>
+<p>Escalation is itself an SLA boundary, and a negotiated one. It is defined by three interdependent targets set together: the deflection rate the system handles autonomously, the accuracy of the hand-offs it does make and the time to reach a human. They trade against each other, so raising the deflection target to automate more can quietly lower escalation accuracy, and the negotiation has to hold all three at once. A correct escalation is a success of the design, not a failure of it, which is why escalation recall belongs among the hard constraints rather than the soft targets.</p>
+<h2>Stakeholder Evidence</h2>
+<p>Different stakeholders need different evidence from the same system. The architect should design reporting before launch so that the team is not later forced to infer value from incomplete logs. Anthropic’s evaluation and usage reporting surfaces provide useful raw material, but the stakeholder view must connect those signals to business outcomes.<a class="fnref" id="fnref20-7" href="#fn20-7"><sup>7</sup></a> The usage and cost API supplies the spend side of the same picture.<a class="fnref" id="fnref20-8" href="#fn20-8"><sup>8</sup></a></p>
+<p><strong>Table 15-11. Evidence by stakeholder</strong></p>
+<table>
+<thead>
+<tr><th>Stakeholder</th><th>Evidence they need</th></tr>
+</thead>
+<tbody>
+<tr><td>Product</td><td>Adoption, task completion, user correction rate, feature gaps and satisfaction.</td></tr>
+<tr><td>Operations</td><td>Queue volume, escalation mix, handle time, incident rate and capacity pressure.</td></tr>
+<tr><td>Engineering</td><td>Failure clusters, prompt versions, model routes, retrieval quality, tool errors and latency.</td></tr>
+<tr><td>Security</td><td>Permission denials, unauthorised attempts, data-leakage tests and audit traces.</td></tr>
+<tr><td>Compliance</td><td>Data-flow evidence, retention decisions, reviewer actions, deletion/export handling and control review.</td></tr>
+<tr><td>Executives</td><td>Business value, risk posture, trend, cost per outcome and roadmap implications.</td></tr>
+</tbody>
+</table>
+<p>Avoid vanity reporting. A dashboard that shows total AI responses may be useful for adoption, but it does not prove value. A dashboard that shows deflected support cases, escalation correctness, cost per resolved case and user satisfaction gives stakeholders something they can decide from. The same principle applies to developer tools: number of AI sessions is weaker than cycle time, CI pass rate, review defects and escaped bugs.</p>
+<p>Evidence should also include negative findings. If a pilot discovers that Claude is not appropriate for a workflow without better source data, that is a successful discovery result. If monitoring shows a route is too risky to automate, the architect should report that boundary rather than hide it as a product disappointment.</p>
+<h2>Worked Example: Realised Value and the Expansion Decision</h2>
+<p>Return to the synthetic support-drafting case in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-solution-design">Chapter 8</a>. The baseline remains 1,000 cases monthly, 12 minutes per manual case and $30 per hour. The proposal assumed four human minutes, $24.40 model spend, $500 operations and $12,000 implementation. Preserve those assumptions in the decision record so the review cannot quietly replace them with easier targets.</p>
+<p>Now consider an explicitly synthetic outcome study: 500 assisted and 500 contemporaneous control cases allocated across matching risk and complexity strata. Total human handling, including review and rework, averages seven minutes for assisted cases and 11.5 for controls. At an equivalent 1,000-case volume, the control comparison is $5,750. Assisted human work costs $3,500; if the original model and operations assumptions hold, total operating cost is $4,024.40 and potential benefit is $1,725.60 monthly. Projected simple payback is about 6.95 months, outside the original six-month criterion. The model is working, but the original business case has not been demonstrated.</p>
+<p>Suppose the study reports acceptable outcomes on 492 of 500 assisted cases and 493 of 500 controls, with assisted P95 latency of 13 seconds. The observed assisted rate is 98.4 per cent, but that sample does not prove that the underlying rate exceeds 98 per cent. Report uncertainty rather than declaring the quality gate conclusively passed. Investigate error severity and separately check mandatory access controls. A new routing policy and staff training occurred during the study. The control group helps account for shared changes, but differences in exposure or staff mix can still bias the comparison.</p>
+<p>The operations analyst owns the comparable-case metric; the support lead owns handling and rework measurement; engineering reconciles actual calls and infrastructure charges. Hold expansion, investigate the three extra human minutes against the pilot assumption and extend the evaluation with the predeclared criteria. Do not remove review simply to restore the spreadsheet benefit. Expand only if the resulting evidence supports quality and the revised financial decision; stop if the quality controls fail or expected ongoing benefit becomes negative.</p>
+<p>Reversal also has a price. Assume $800 of additional staff and engineering effort to disable the assisted route, clear in-flight work and restore the manual runbook. Preserve case ownership and audit records so no customer request disappears during the switch. The original implementation spend is sunk when deciding what to do next; compare prospective benefit, remediation cost and this reversal cost. A rollback test and a named decision owner make stopping a credible option rather than a threat in a slide.</p>
+<h2>Documentation and Handoff</h2>
+<p>Documentation is part of the architecture. It lets teams build, review, operate and audit the system without relying on the original architect’s memory.</p>
+<p>Useful documentation includes:</p>
+<p><strong>Table 15-12. Handoff documentation</strong></p>
+<table>
+<thead>
+<tr><th>Document</th><th>Audience</th><th>Content</th></tr>
+</thead>
+<tbody>
+<tr><td>Architecture overview</td><td>All stakeholders</td><td>Goal, users, components, data flow, feedback loops and boundaries.</td></tr>
+<tr><td>ADRs</td><td>Engineering and governance</td><td>Decisions, alternatives, rationale, consequences and owners.</td></tr>
+<tr><td>Prompt and tool specification</td><td>Engineering, product, safety</td><td>Prompt modules, variables, tool schemas, permissions and guardrails.</td></tr>
+<tr><td>Evaluation plan</td><td>Engineering, product, domain experts</td><td>Metrics, datasets, graders, thresholds and release gates.</td></tr>
+<tr><td>Runbook</td><td>Operations</td><td>Dashboards, alerts, incidents, rollback and support contacts.</td></tr>
+<tr><td>Reviewer guide</td><td>Human reviewers</td><td>Escalation reasons, evidence to inspect, approval and rejection paths.</td></tr>
+<tr><td>Compliance evidence</td><td>Governance</td><td>Data flow, retention, access controls, logs, feature eligibility and review cadence.</td></tr>
+<tr><td>Operational instructions</td><td>Engineering, operations</td><td>For Claude Code systems, the <code>CLAUDE.md</code>, skills and hooks that encode project conventions and guardrails.</td></tr>
+</tbody>
+</table>
+<p>An architecture decision record is not frozen once accepted. A model upgrade, a crossed traffic threshold or an evaluation result may invalidate a decision. When that happens, the original record is marked superseded and a new one records what changed, carrying fresh evidence from the same held-out set that gated the original. A stale record left in place after its conditions have changed is worse than none, because it presents a lapsed decision as current. The same decay applies to operational instructions: a <code>CLAUDE.md</code> kept static while the prompts, indexes and tools around it move is documentation that quietly stops describing the system.</p>
+<p>Implementation guidance should be concrete. “Use RAG” is not guidance. Specify source systems, ingestion cadence, chunking strategy, index filters, retrieval method, citation format, freshness checks and evaluation metrics. “Add human review” is not guidance. Specify threshold, queue owner, evidence bundle, SLA, rejection path and feedback capture.</p>
+<p>Handoff is a lifecycle phase, not a meeting. Before handoff, the implementation team should know what to build, the operators should know what to monitor, the reviewers should know how to decide and governance should know what evidence exists. A big-bang handoff after design is a common failure pattern. Bring implementers and operators into discovery and design before decisions harden.</p>
+<p>The handoff to operations has its own package, and each artefact in it derives from a design-phase success criterion rather than being invented at the boundary:</p>
+<ul>
+<li><strong>Dashboard specification.</strong> One panel per success criterion, with cost shown beside quality.</li>
+<li><strong>Alerting threshold matrix.</strong> For each metric, a hard floor that pages, a warning level that opens a ticket and an improvement target that only feeds the backlog. This is the hard-constraint and soft-target split expressed as alerts.</li>
+<li><strong>Runbook collection.</strong> Each alert paired with its diagnostic steps and resolution.</li>
+<li><strong>Escalation procedure.</strong> An issue routed through operations, then platform engineering, then the architect, so that the architect does not become the permanent first responder.</li>
+<li><strong>Evaluation re-run schedule.</strong> Held-out re-runs on a cadence, acting as a leading indicator that catches a quality decline before the lagging business metrics move.</li>
+</ul>
+<p>Alerts keyed to the <code>stop_reason</code> distribution and to rate-limit headroom belong in that matrix, because a rising refusal or truncation rate is an early signal the raw success metrics can hide.</p>
+<h2>Lifecycle Management</h2>
+<p>Claude systems move through five phases:</p>
+<p><strong>Table 15-13. The five lifecycle phases</strong></p>
+<table>
+<thead>
+<tr><th>Phase</th><th>Architect’s question</th><th>Output</th></tr>
+</thead>
+<tbody>
+<tr><td>Discovery</td><td>Is this the right problem and what does success mean?</td><td>Process map, requirements, success criteria, risk register.</td></tr>
+<tr><td>Design</td><td>What architecture meets those requirements?</td><td>Model, prompt, tools, retrieval, evaluation, controls, ADRs.</td></tr>
+<tr><td>Handoff</td><td>Can the team implement and operate this design?</td><td>Specifications, runbooks, review guides, test plans.</td></tr>
+<tr><td>Monitoring</td><td>Is the system performing as expected?</td><td>Dashboards, alerts, eval replay, incident reports.</td></tr>
+<tr><td>Iteration</td><td>What should change based on evidence?</td><td>Versioned improvements, regression tests, stakeholder sign-off.</td></tr>
+</tbody>
+</table>
+<p>Each transition between phases is a gate with an acceptance condition, not a calendar date. Design does not begin until discovery has produced agreed, measurable success criteria; without them the later gates have nothing to test against.</p>
+<p>The design-to-handoff gate is the strongest: the system must meet every success criterion simultaneously on a held-out set it has not seen during development, evidenced by a multidimensional scorecard the architect signs off.</p>
+<p>That scorecard is best presented as the go decision itself: the pre-agreed criteria restated, a traffic-light table of measured value against threshold and one of three verdicts:</p>
+<ul>
+<li><strong>A clean board is a go.</strong></li>
+<li><strong>A red on any hard constraint is a no-go.</strong></li>
+<li><strong>Green on the hard constraints but amber on a soft target supports a conditional go.</strong> Launch, but capped or scoped until the amber clears, such as holding to a fraction of traffic until a quality figure reaches its target.</li>
+</ul>
+<p>The verdict authority scales with the size of the commitment: a limited pilot is a different sign-off from a full production launch on regulated data.</p>
+<p>Handoff to monitoring requires the system to be live, with integration points connected, guardrails verified and instrumentation in place. Monitoring to iteration is triggered by evidence — a measured deviation from the success criteria, or a new requirement the system does not address — not by a scheduled release. A gate cleared on a single accuracy number while safety, cost and latency go unmeasured is a classic failure. Acceptance is multidimensional or it is not acceptance.</p>
+<p>The lifecycle is a loop:</p>
+<ul>
+<li>Monitoring reveals new requirements.</li>
+<li>Incidents restart discovery.</li>
+<li>Policy changes restart design.</li>
+<li>Reviewer corrections update evaluation.</li>
+<li>Cost drift triggers optimisation.</li>
+<li>New tools trigger governance review.</li>
+</ul>
+<p>The architect keeps these loops connected so the system does not decay into an accumulation of prompt patches.</p>
+<figure><img src="images/ch15-stakeholder-communication-lifecycle-fig-1.png" alt="Five rectangles left to right: discovery, design, handoff, monitoring, iteration, joined by arrows labelled with the evidence each gate requires. Three dashed return arrows curve back beneath them: iteration to design carrying versioned improvements, monitoring to discovery when incidents restart discovery, and monitoring to design when policy changes restart design."/><figcaption>Figure 10. The five lifecycle phases and their return paths</figcaption></figure>
+<p>Iteration should be controlled. A prompt edit that fixes one stakeholder complaint can regress another population. A model change can alter cost and latency. A retrieval change can improve recall while weakening precision. Use the evaluation and diagnosis machinery of <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> and <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-diagnosis-optimisation">Chapter 12</a> to keep improvement evidence-based.</p>
+<h2>Worked Example: Escalation Drift</h2>
+<p>A customer-support assistant launches with strong evaluation results. After two months, operations reports that human reviewers are overloaded. Product wants to loosen escalation rules. Support managers say reviewers are seeing too many routine tickets. Legal says some sensitive complaints are still under-escalated.</p>
+<p>The weak response is to change the prompt to “escalate less often”. That treats all escalation as one problem.</p>
+<p>The architect separates the signals:</p>
+<ul>
+<li>Automated metrics show escalation volume rose in one product line after a policy change.</li>
+<li>Reviewer data shows many false positives involve warranty wording.</li>
+<li>Incident logs show under-escalation is concentrated in legal-threat language, not warranty cases.</li>
+<li>Cost data shows reviewer queue time is now the dominant latency contributor.</li>
+</ul>
+<p>The fix is targeted. Update the policy taxonomy for warranty wording, add examples to the evaluation set, preserve or strengthen legal-threat escalation, update reviewer guidance, rerun held-out tests and monitor route-specific escalation rates after release. Stakeholders get a trade-off statement: the system will reduce routine warranty escalations while protecting high-risk legal recall. Operations gets a queue forecast. Legal gets evidence that its risk slice remains guarded.</p>
+<p>This is lifecycle management. Feedback becomes diagnosis, diagnosis becomes design change and the change is communicated in terms each stakeholder can verify.</p>
+<h2>Change Control</h2>
+<p>AI systems invite frequent small changes because prompts, retrieval settings and tool descriptions are easy to edit. Ease of change is useful, but uncontrolled change breaks stakeholder trust. A lifecycle plan should define what counts as a material change and which evidence is required before release.</p>
+<p><strong>Table 15-14. Change control by change type</strong></p>
+<table>
+<thead>
+<tr><th>Change</th><th>Required review</th></tr>
+</thead>
+<tbody>
+<tr><td>Prompt wording for tone only</td><td>Targeted eval and product sign-off.</td></tr>
+<tr><td>New model route</td><td>Held-out evaluation, latency and cost comparison, rollback plan.</td></tr>
+<tr><td>New tool permission</td><td>Security review, permission matrix update, audit logging and tests.</td></tr>
+<tr><td>Retrieval corpus expansion</td><td>Data-owner approval, access-control tests, freshness process and RAG eval.</td></tr>
+<tr><td>Safety or escalation threshold</td><td>Domain-expert review, risk-slice evaluation and monitoring plan.</td></tr>
+<tr><td>Compliance-related feature</td><td>Governance review and evidence update.</td></tr>
+</tbody>
+</table>
+<p>Change control should be proportionate. A typo fix should not require a steering committee. A new capability that can act on customer accounts should not ship as a casual prompt edit. Match the weight of the process to the weight of the change.</p>
+<p>A model migration is the change most often under-communicated, because it looks like swapping one identifier for another. Communicate it as an assessment with four parts:</p>
+<ul>
+<li><strong>Why the change is proposed.</strong> A capability gain, a cost saving, a deprecation or a compliance need.</li>
+<li><strong>What changes.</strong> Four shifts to expect:
+
+
+<ul>
+<li>Response style and verbosity</li>
+<li>More literal instruction-following</li>
+<li>A different tokeniser, which can produce more tokens for the same text and so shift cost</li>
+<li>Refusal behaviour</li>
+</ul></li>
+<li><strong>The evaluation gate it must clear.</strong> The full suite run on the candidate before any production traffic, a delta scorecard of old against new on the same held-out set, and rollback criteria fixed in advance.</li>
+<li><strong>The rollback plan itself.</strong></li>
+</ul>
+<p>Run the communication over phases rather than as a single announcement: assessment ahead of time, a go or no-go, a status note during execution, a validation report soon after and a steady-state confirmation once the new model has settled. The delta scorecard is the same instrument used for any iteration, which is what keeps a migration legible to stakeholders rather than opaque.<a class="fnref" id="fnref20-9" href="#fn20-9"><sup>9</sup></a></p>
+<p>Change control governs the system. The engagement needs the same discipline, and mid-build is where it is tested. Stakeholders who see progress ask for more: a second data source, another user group, an extra output format. Each request is individually reasonable, which is exactly why they accumulate unchallenged.</p>
+<p>What they are measured against is the scope baseline agreed at discovery: the task decomposition, the success criteria and the boundaries of what the system will not do. Discovery produces those artefacts partly so that a later request can be compared with something concrete rather than with a recollection of what was meant. Each addition carries its own evaluation cycle, and that cycle is the cost stakeholders do not see when they ask:</p>
+<ul>
+<li>A new data source means new retrieval evaluation and new access-control tests.</li>
+<li>A new user group means new representative cases and possibly new safety slices.</li>
+<li>A new output format means new schema validation and new regression tests.</li>
+</ul>
+<p>So make the impact visible before the request is accepted, not after. Assess each one against the baseline and state four things:</p>
+<ul>
+<li>What it does to the timeline</li>
+<li>What it adds to build and running cost</li>
+<li>What risk it introduces</li>
+<li>How it affects the agreed success criteria, including whether it competes with a target already committed</li>
+</ul>
+<p>That statement turns the decision into one the sponsor can make. Where accepted changes materially alter the plan, re-baseline formally: revised timeline, revised cost forecast, revised criteria, with sponsor sign-off recorded. A re-baseline is not an admission of failure; it is the mechanism that keeps the agreed plan and the actual plan the same document.</p>
+<p>The alternatives are tempting and all three fail in a characteristic way:</p>
+<p><strong>Table 15-15. Mishandling mid-build scope requests</strong></p>
+<table>
+<thead>
+<tr><th>Response to mid-build requests</th><th>Why it fails</th></tr>
+</thead>
+<tbody>
+<tr><td>Silently absorb them to stay cooperative</td><td>The project erodes invisibly; the team misses a date no one was warned about, and the sponsor learns of the overrun only when it is unrecoverable.</td></tr>
+<tr><td>Refuse all change until the original scope ships</td><td>The relationship erodes; genuinely valuable requirements discovered during the build are locked out, and stakeholders route around the process.</td></tr>
+<tr><td>Quietly cut testing or evaluation to hold the schedule</td><td>Quality is traded for schedule in the dark; the shortfall surfaces in production as an incident rather than in a decision the sponsor agreed to.</td></tr>
+</tbody>
+</table>
+<p>Neither yes nor no is the default. Price the request honestly and let the accountable sponsor choose.</p>
+<p>Stakeholders also need a rollback story. If a prompt version causes under-escalation, can the team return to the previous version? If a retrieval index introduces stale documents, can it be rebuilt or filtered? If a CI automation creates bad changes, can it be disabled without blocking developers? Lifecycle management includes these operational decisions before trouble appears.</p>
+<h2>Incident Communication</h2>
+<p>When a control fails, containing the incident is a governance task covered in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a>. The lifecycle concern is different and complementary: who must be told, in what form and by when. Severity drives all three. An illustrative internal policy treats a confirmed breach or personal-data exfiltration as critical and targets escalation within the hour. A guardrail bypass affecting users sits a level below, a spike in a risk indicator is lower still, and a slow drift is handled in the next reporting cycle. Each level carries its own audience and channel, agreed before an incident rather than improvised during one. That internal escalation clock is separate from the statutory notification windows described below, which depend on the applicable obligation and recipient.</p>
+<p><strong>Table 15-16. Incident severity, audience and clock</strong></p>
+<table>
+<thead>
+<tr><th>Severity</th><th>Example</th><th>Audience and clock</th></tr>
+</thead>
+<tbody>
+<tr><td>Critical</td><td>Confirmed data breach or PII exfiltration</td><td>Executives and, where regulated, authorities within the statutory window.</td></tr>
+<tr><td>High</td><td>Guardrail bypass reaching users</td><td>Engineering, safety and the product owner within hours.</td></tr>
+<tr><td>Medium</td><td>Risk-indicator spike without confirmed harm</td><td>Engineering and safety within the day.</td></tr>
+<tr><td>Low</td><td>Slow quality or safety drift</td><td>Routine reporting cycle.</td></tr>
+</tbody>
+</table>
+<p>Notification depends on the applicable regime, organisational role and risk. Under GDPR Article 33, the controller notifies the supervisory authority without undue delay and, where feasible, within seventy-two hours of awareness, unless the breach is unlikely to risk individuals’ rights and freedoms. Article 34 generally requires notifying individuals without undue delay when the risk is high, subject to its exceptions. Processors notify controllers without undue delay; incomplete information can be supplied in phases.<a class="fnref" id="fnref20-10" href="#fn20-10"><sup>10</sup></a></p>
+<p>For breaches of unsecured protected health information covered by HIPAA, individual notice is due without unreasonable delay and no later than sixty days after discovery. Business-associate notice to the covered entity has its own duty, and reporting to HHS differs by breach size.<a class="fnref" id="fnref20-11" href="#fn20-11"><sup>11</sup></a> For government workloads, record the incident deadlines required by the relevant agency, contract and authorisation package rather than assuming one universal clock. The incident runbook needs the responsible decision-maker, awareness time, affected scope and an evidence-preserving investigation path. Do not wait for a perfect reconstruction before assessing a notification deadline.</p>
+<p>The same incident is reported differently to each audience:</p>
+<ul>
+<li>Executives need business impact, regulatory exposure and a red-amber-green view of remediation.</li>
+<li>Engineering needs root cause, affected components, the conversation identifiers and a timeline.</li>
+<li>Regulators need the statutory template.</li>
+<li>Affected users need plain language and a clear account of what to do.</li>
+</ul>
+<p>And the incident should not close without feeding the machinery that prevents its recurrence. The triggering input becomes an adversarial evaluation case, the failing control is hardened and the evaluation is re-run to confirm the fix before the incident is signed off.</p>
+<h2>Exam Judgement</h2>
+<p>For stakeholder and lifecycle questions, use this pattern:</p>
+<ol>
+<li>Translate business goals into measurable technical and operational requirements.</li>
+<li>Surface trade-offs explicitly, including who bears each cost.</li>
+<li>Define feedback loops before launch.</li>
+<li>Document decisions so implementers and operators can act.</li>
+<li>Treat monitoring and iteration as part of the architecture.</li>
+</ol>
+<p>The recurring mistakes are worth naming, because most of them look like diligence. They cluster in five places.</p>
+<ul>
+<li><strong>Sequencing.</strong> Building before discovery, choosing a model before defining success and escalating to an agentic architecture before simpler designs are shown to fail.</li>
+<li><strong>Communication.</strong> Communicating only to engineers, and presenting a single option instead of quantified alternatives.</li>
+<li><strong>Commitments.</strong> Treating SLAs as latency-only; setting targets without a measured baseline; committing a published rate-limit ceiling as a throughput guarantee rather than a measured sustainable figure; counting by-design refusals or self-inflicted capacity rejections as availability failures; sizing per-tenant SLAs so their combined peak exceeds the organisation ceiling; promising a per-case guarantee where the commitment is statistical; and committing to a latency number the pipeline cannot honour instead of negotiating against a breakdown and improving perceived speed.</li>
+<li><strong>Change.</strong> Absorbing mid-build scope requests without assessing their impact against the agreed baseline or re-baselining with sponsor sign-off, and cutting testing to protect a schedule rather than surfacing the trade-off.</li>
+<li><strong>Lifecycle.</strong> Accepting a system on one metric while safety or cost go unmeasured, iterating on a schedule rather than on evidence, handing off without runbooks, missing a statutory breach-notification window because the system cannot reconstruct who was affected, and letting stakeholder pressure bypass risk controls.</li>
+</ul>
+<p>The Professional architect is accountable for alignment. That does not mean pleasing every stakeholder. It means making the system’s goals, constraints, trade-offs, evidence and ownership explicit enough that the organisation can make informed decisions.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Discovery establishes the workflow before selecting technology.</strong> Identify users, tasks, data, decisions, controls and outcomes. Justify complexity with evidence and record unresolved assumptions so a request for automation does not silently become an implementation commitment.</li>
+<li><strong>Requirements need a traceable measurement method.</strong> Cover function, data, tools, quality, latency, cost, safety and operations, then map each requirement to an evaluation unit and grader. A requirement without corresponding evidence can disappear from acceptance even when the headline score looks healthy.</li>
+<li><strong>Trade-offs must be understandable without being softened.</strong> Explain consequences in terms appropriate to engineering, operations, finance or leadership. Include tokens, infrastructure, latency effects and review in the cost model, then optimise the dominant measured term rather than assuming it.</li>
+<li><strong>Feedback must change a decision or a work item.</strong> Convert user feedback, reviewer overrides, incidents and evaluation results into backlog items, tests or design revisions. Separate hard constraints from improvement targets and use measured performance to negotiate commitments that the workflow can support.</li>
+<li><strong>Indicators, objectives and agreements serve different purposes.</strong> An indicator measures performance, an objective sets a target and an agreement specifies the commitment and consequences of a miss. Keep the internal objective appropriately tighter and derive the error budget from that operating target.</li>
+<li><strong>Platform ceilings do not establish service guarantees.</strong> Measure sustained throughput and end-to-end latency with headroom, separating time to first token from completion. Rejections, truncation and refusals need distinct accounting; streaming improves visible progress but does not remove the remaining work.</li>
+<li><strong>Stakeholders need evidence tied to their decisions.</strong> Product needs task outcomes, operations needs queue and capacity signals, engineering needs failure traces and governance needs control evidence. Report negative findings as well as gains; raw response volume cannot establish business value.</li>
+<li><strong>Realised value needs a comparable baseline.</strong> Preserve original assumptions, include review and rework, account for concurrent changes and report uncertainty. Decide whether to expand, remediate or stop using prospective benefit and reversal cost rather than defending sunk implementation spend.</li>
+<li><strong>Handoff requires current decisions and operating instructions.</strong> Maintain ADRs, specifications, reviewer guides and runbooks; supersede invalidated decisions with fresh evidence. Derive dashboards, alerts, escalation paths and evaluation schedules from success criteria, involving implementers and operators before design decisions harden.</li>
+<li><strong>Lifecycle transitions are evidence gates.</strong> Discovery, design, handoff, monitoring and iteration form a loop. Name the evidence and accountable decision at each transition, assessing quality, safety, cost and operational readiness together rather than treating a scheduled date as acceptance.</li>
+<li><strong>Change control covers both system and engagement.</strong> Assess scope requests against agreed criteria, timeline, cost and risk before acceptance. Model migrations need a comparison scorecard, phased communication and rollback; material changes require explicit approval and a recorded revision to the baseline.</li>
+<li><strong>Incident communication follows severity and applicable duties.</strong> Specify audience, channel, owner and timing before an incident, distinguishing internal escalation targets from statutory notification requirements. Communicate impact and actions clearly, then turn the triggering failure into a control improvement and regression test.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-developer-productivity">Chapter 16</a> applies these delivery and governance decisions to the engineering teams that build and operate Claude-assisted workflows.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>Why should discovery begin with the current workflow rather than model selection?</strong></li>
+<li><strong>A stakeholder asks for “high accuracy and low cost”.</strong> What additional requirements would you gather before designing?</li>
+<li><strong>How would you explain a RAG-plus-reranking decision differently to engineering and executive audiences?</strong></li>
+<li><strong>A reviewer queue is overloaded after launch.</strong> What data would you inspect before changing escalation rules?</li>
+<li><strong>Which documents should exist before handing a Claude support assistant to an implementation team?</strong></li>
+<li><strong>A stakeholder wants a throughput SLA and points at the published rate limit for their tier as the number to commit.</strong> Why is that the wrong figure, and how would you derive a defensible one?</li>
+<li><strong>Your assistant’s availability dashboard shows a rising error rate, but it turns out to mix truncated responses, policy refusals and rejections for exceeding your own allocation.</strong> Why should these be separated, and what does each imply?</li>
+<li><strong>A confirmed personal-data breach is detected on a regulated workload.</strong> What determines who must be told and by when, and what capability must the system already have for the answer to be deliverable?</li>
+<li><strong>The synthetic support study finds seven human minutes per assisted case and 11.5 for controls, with 492 acceptable assisted cases out of 500.</strong> Recompute the comparable benefit, explain why expansion is not yet justified and identify the evidence and reversal costs the owner needs.</li>
+<li><strong>Discovery for a policy-questions assistant finds a large, evolving corpus, a fixed set of question categories and no need for the system to plan its own steps.</strong> Which rung of the complexity ladder does that signal justify, and what would have to be true before escalating to the next one?</li>
+<li><strong>A reviewed extraction workload is over budget, and the team proposes moving to a cheaper model.</strong> Which cost terms should be priced before accepting that proposal, and what does the answer usually imply about where to optimise first?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn20-1">Anthropic’s customer-support use-case guide starts from interaction shape, tasks and success criteria rather than from prompt text, which is the order a discovery conversation should follow. https://platform.claude.com/docs/en/about-claude/use-case-guides/customer-support-chat <a class="back" href="#fnref20-1">↩︎</a></li>
+<li id="fn20-2">Anthropic’s ticket-routing use-case guide does the same for a classification workload, settling the categories and the accuracy target before the prompt. https://platform.claude.com/docs/en/about-claude/use-case-guides/ticket-routing <a class="back" href="#fnref20-2">↩︎</a></li>
+<li id="fn20-3">Anthropic’s effort documentation records that the parameter affects every token the model produces, including tool calls, so its cost and quality effects are measurable rather than incidental. https://platform.claude.com/docs/en/build-with-claude/effort <a class="back" href="#fnref20-3">↩︎</a></li>
+<li id="fn20-4">Anthropic’s streaming documentation describes how a response is emitted progressively rather than withheld until generation completes, which is what makes time to first token a separate measurement from completion time. https://platform.claude.com/docs/en/build-with-claude/streaming <a class="back" href="#fnref20-4">↩︎</a></li>
+<li id="fn20-5">Anthropic’s rate-limit reference documents the per-minute budgets and the tier structure they belong to, and the workspaces documentation records how a limit is allocated per workspace. https://platform.claude.com/docs/en/api/rate-limits <a class="back" href="#fnref20-5">↩︎</a></li>
+<li id="fn20-6">Anthropic’s message-batches documentation records the completion window and the hard expiry that a batch turnaround commitment has to be tiered against. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref20-6">↩︎</a></li>
+<li id="fn20-7">Anthropic’s evaluation guidance supplies the measurement surface a stakeholder report rests on, though the report itself must connect those measurements to business outcomes. https://platform.claude.com/docs/en/test-and-evaluate/develop-tests <a class="back" href="#fnref20-7">↩︎</a></li>
+<li id="fn20-8">Anthropic’s usage and cost API supplies the spend and consumption side of the same picture, grouped by workspace, key and model. https://platform.claude.com/docs/en/manage-claude/usage-cost-api <a class="back" href="#fnref20-8">↩︎</a></li>
+<li id="fn20-9">Anthropic’s model migration guide sets out the audit, parameter and evaluation steps a version change requires, which is what a migration scorecard reports against. https://platform.claude.com/docs/en/about-claude/models/migration-guide <a class="back" href="#fnref20-9">↩︎</a></li>
+<li id="fn20-10">GDPR Articles 33 and 34 distinguish controller, processor and individual notifications, risk thresholds and phased reporting. https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng <a class="back" href="#fnref20-10">↩︎</a></li>
+<li id="fn20-11">HHS explains HIPAA notification duties for unsecured protected health information, including recipient-specific deadlines and breach-size distinctions. https://www.hhs.gov/hipaa/for-professionals/breach-notification/index.html <a class="back" href="#fnref20-11">↩︎</a></li>
+</ol></section>
+
+</body></html>

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Chapter 12. Diagnosis, Optimisation &amp;amp; Monitoring</title><style>
+body{font-family:Georgia,"Times New Roman",serif;max-width:44rem;margin:2.5rem auto;padding:0 1rem;line-height:1.65;color:#222;background:#fdfdfb}
+h1{font-size:2rem;line-height:1.2;margin:1.5rem 0 1rem}h2{font-size:1.5rem;margin:2.2rem 0 .6rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}h3{font-size:1.2rem;margin:1.6rem 0 .4rem}
+p.part{text-transform:uppercase;letter-spacing:.08em;color:#777;font-size:.9rem;margin:0}p.break{text-align:center;margin:1.5rem 0}
+code{font-family:Consolas,Menlo,monospace;font-size:.88em;background:#f1f0ec;padding:.08em .3em;border-radius:3px}
+pre{background:#f6f5f1;border:1px solid #e2e0d8;border-radius:4px;padding:.8rem 1rem;overflow-x:auto;line-height:1.4;font-size:.85rem}pre code{background:none;padding:0}
+figure{margin:1.4rem 0}figure.code{margin:1.2rem 0}figure img{max-width:100%;height:auto;display:block;margin:0 auto}figcaption{font-size:.9rem;color:#555;text-align:center;margin-top:.4rem}figure.code figcaption{text-align:left;font-weight:bold}
+.linenos{color:#999;user-select:none}
+table{border-collapse:collapse;width:100%;margin:1.2rem 0;font-size:.92rem}th,td{border:1px solid #d5d3cb;padding:.4rem .6rem;vertical-align:top;text-align:left}th{background:#efede6}
+.note{border-left:4px solid #6a8caf;background:#f0f4f8;padding:.6rem 1rem;margin:1.2rem 0;border-radius:0 4px 4px 0}.note.warning{border-color:#c0392b;background:#fbefee}.note.key{border-color:#b8860b;background:#faf5e6}
+.note>:first-child{margin-top:0}.note>:last-child{margin-bottom:0}.note .label{font-weight:bold;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:#555;display:block;margin-bottom:.2rem}
+blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:3px solid #ccc;color:#444}
+section.footnotes{font-size:.88rem;color:#444;margin-top:2.5rem}section.footnotes li{margin:.4rem 0;word-break:break-word}a{color:#1a5fa0}sup a{text-decoration:none}
+.pyg-k{color:#00f}.s2,.sb{color:#a31515}.c1{color:#080}
+</style></head><body>
+<h1>Chapter 12. Diagnosis, Optimisation &amp; Monitoring</h1>
+<figure><img src="images/ch12-chapter-illustration.png" alt=""/></figure>
+<p>An evaluation suite tells you that something is wrong. It does not tell you what to change. The Professional work begins at that point: classifying the failure, locating the layer that produced it, spending the optimisation budget where it buys something and watching production closely enough to know when the answer changes.</p>
+<p>That work has a discipline of its own, and the discipline is mostly about resisting the obvious move. Consider three cases:</p>
+<ul>
+<li>A hallucination that is really a retrieval failure gets a model upgrade that cannot fix it.</li>
+<li>A cost programme optimises the token price while review time, the larger term, goes unmeasured.</li>
+<li>A dashboard reports health because the evaluation set stopped being able to detect illness.</li>
+</ul>
+<p>Each of those is a diagnosis error rather than an engineering one.</p>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-evaluation-testing">Chapter 11</a> built the evidence. This chapter acts on it, through to the launch gate that decides whether the system moves forward at all.</p>
+<h2>Learning Objectives</h2>
+<p>You will be able to:</p>
+<ul>
+<li>Classify a production failure as prompt failure, hallucination or model mismatch before changing anything</li>
+<li>Locate the failing layer in a pipeline rather than patching the symptom that surfaced</li>
+<li>Triage incidents from <code>stop_reason</code> and the operational signals the API returns</li>
+<li>Optimise token usage, latency and cost in a sequence that protects quality</li>
+<li>Instrument request-level, task-level and population-slice telemetry without corrupting the numbers</li>
+<li>Alert on leading drift signals and route them into the evaluation cycle that fixes them</li>
+<li>Recognise when the evaluation set itself has drifted, saturated or rotted</li>
+<li>Define launch gates that combine quantitative thresholds, qualitative review and operational readiness</li>
+<li>Recognise the evaluation traps that make a practice reassuring rather than useful</li>
+</ul>
+<h2>Diagnosing Failures</h2>
+<h3>Three Failure Classes</h3>
+<p>Diagnosing a broken system down to its root cause is the recurring Professional task. Three failure classes account for most of them: prompt failure, hallucination and model mismatch. Each demands a different fix — rewrite the instructions, tighten the grounding or change the model — so classifying the failure first is what stops a team spending a model upgrade on a contradictory prompt. These are failures of judgement rather than of plumbing. The error propagation, recovery and escalation paths that carry a <em>reported</em> failure to the right handler belong to <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-context">Chapter 6</a>, and are assumed here.</p>
+<ul>
+<li><strong>Prompt failure.</strong> The instructions are the defect: conflicting, ambiguous or under-specified. The signature is a model that does something coherent but not what you asked, with the contradiction visible in the prompt itself. Conflicting rules are the classic case — two constraints that cannot both hold, usually accreted over months of additions that were never audited as a whole. They show as a model that satisfies one constraint while reliably violating the other, or that flips behaviour when the input ordering changes. Ambiguity has a different signature: high variance across runs on the same input, because the model is guessing intent afresh each time. Variance alone does not prove ambiguity, though. A task that needs deterministic output but runs with a high sampling temperature varies for a configuration reason, not a prompt one. The distinction matters because the wrong fix is seductive. Pinning the temperature to zero makes the output stable without making it right, locking in one of the model’s guesses while the underspecified instruction survives untouched.</li>
+<li><strong>Hallucination.</strong> A confident, fluent output that is not grounded in the supplied source data. The signature is a claim that cannot be traced back to a retrieved passage or a tool response, either fabricated outright or contradicting evidence that was present. A tool result is source data exactly as a retrieved document is, so inventing a plausible value after a tool returns an empty result is a hallucination, not a tool bug.</li>
+<li><strong>Model mismatch.</strong> A capability gap between the chosen model and the task. The signature is that the prompts are well-formed and the evidence is present, yet the task still exceeds what this model does reliably. Behaviour degrades as task complexity or document length rises, and the same prompt succeeds on a more capable model.</li>
+</ul>
+<p>A short question sequence separates them:</p>
+<ol>
+<li>Does the prompt contain a contradiction, or would a colleague with no context be unsure what you wanted? If so, it is a prompt failure, and adding compensating instructions patches over it rather than removing it.</li>
+<li>Can every claim in the output be traced to a retrieved passage or a tool result? If not, it is a hallucination, whatever the prompt looks like.</li>
+<li>Are the instructions clean and the evidence present, but quality still falls as the task gets harder? That points to model mismatch, confirmed only once raising effort within the current model fails to close the gap.</li>
+</ol>
+<p>Prompt failure is the broadest of the three classes, and the evaluation suite can narrow it further, because each subcategory leaves a distinctive signature across grading methods. That makes the failing metric a diagnostic instrument rather than merely a score.</p>
+<p><strong>Table 12-1. Reading a prompt failure from the failing metric</strong></p>
+<table>
+<thead>
+<tr><th>Signature across graders</th><th>What it means</th><th>The repair</th></tr>
+</thead>
+<tbody>
+<tr><td>Very low exact match, high semantic similarity</td><td>The content is right and the serialisation is wrong</td><td>Schema enforcement, not more reasoning</td></tr>
+<tr><td>Semantic similarity collapses across repeated runs on the same input</td><td>Ambiguity</td><td>Resolve the ambiguity in the instructions</td></tr>
+<tr><td>A binary constraint grader fails while every other metric holds</td><td>Two instructions conflict</td><td>Audit the prompt as a whole and remove the contradiction</td></tr>
+<tr><td>Low rubric score, acceptable accuracy</td><td>The answer is right and the delivery is wrong</td><td>Under-specification: add examples rather than rules</td></tr>
+</tbody>
+</table>
+<p>The corresponding trap is to reach for the wrong repair. Decomposing a prompt into a chain fixes complexity overload and nothing else, so applying it to an ambiguity or format failure buys latency and cost without touching the defect.</p>
+<h3>Locating the Failing Layer</h3>
+<p>Within those classes, locate the failure layer. The layers form a pipeline, not a menu: context assembly and retrieval come first, then the prompt, then the model and its configuration, then generation, then output handling. Failures propagate downstream, so a defect in an early layer surfaces as a symptom in a late one.</p>
+<p>Fix the earliest broken layer. Doing so eliminates the whole class of downstream symptoms, whereas a fix two layers later masks the single manifestation you happened to observe and leaves the cause generating others. Fix one layer at a time, for the same reason the iteration loop changes one variable at a time: simultaneous fixes obscure which one was causal. And reproduce before diagnosing. Capture the exact message array and pin the sampling settings so the failure recurs on demand, or you are chasing a phantom.</p>
+<figure><img src="images/ch12-diagnosis-optimisation-monitoring-fig-1.png" alt="A left-to-right pipeline of five rectangles: context assembly and retrieval, then prompt, then model and its configuration, then generation, then output handling. An arrow from the last reaches a box labelled the symptom you observe. A dashed arrow runs the length of the pipeline labelled failures propagate downstream, and a box below the first layer reads fix the earliest broken layer."/><figcaption>Figure 7. The five failure layers as a pipeline</figcaption></figure>
+<p><strong>Table 12-2. Diagnosing failures by symptom and layer</strong></p>
+<table>
+<thead>
+<tr><th>Symptom</th><th>Likely layer</th><th>First diagnosis</th></tr>
+</thead>
+<tbody>
+<tr><td>Output format varies</td><td>Prompt/schema boundary</td><td>Check schema, examples, validation and parser feedback.</td></tr>
+<tr><td>Answer invents unsupported facts</td><td>Grounding or hallucination control</td><td>Inspect retrieved context, citation requirements and refusal rules.</td></tr>
+<tr><td>Correct documents never appear</td><td>Retrieval pipeline</td><td>Inspect chunking, indexing, filters, query rewriting and reranking.</td></tr>
+<tr><td>Tool calls are wrong</td><td>Tool design</td><td>Inspect tool names, descriptions, parameter schemas and available tool set.</td></tr>
+<tr><td>Low-risk tasks are slow and costly</td><td>Configuration</td><td>Inspect model routing, context size, caching and retries.</td></tr>
+<tr><td>Complex tasks fail despite clear prompts</td><td>Model or reasoning budget</td><td>Test stronger model, effort setting, workflow decomposition or human review.</td></tr>
+<tr><td>Failures appear after launch</td><td>Drift</td><td>Compare production distribution with evaluation data and recent changes.</td></tr>
+</tbody>
+</table>
+<p>The right fix matches the failing layer:</p>
+<ul>
+<li>If the model misunderstands categories, adjust prompt structure and examples.</li>
+<li>If it lacks evidence, fix retrieval or data access.</li>
+<li>If it has evidence but ignores it, strengthen the answer contract.</li>
+<li>If it should never perform an action, constrain the tool or permission.</li>
+<li>If the task exceeds the model’s capability under the current configuration, change the model, reasoning budget or workflow.</li>
+</ul>
+<h3>Operational Signals</h3>
+<p>In production, the first triage signal is often the response’s own <code>stop_reason</code>, which reports why the model stopped and routes each case to a different fix. It takes seven values, and a production system branches on all of them rather than on the two or three it happens to have met.<a class="fnref" id="fnref17-1" href="#fn17-1"><sup>1</sup></a></p>
+<p><code>end_turn</code> means the model finished naturally, so a quality problem there is upstream, in the prompt, context or model choice, not in the mechanics. One subtle failure is an <code>end_turn</code> with empty content after a tool call, caused by sending text alongside the tool result. Return tool results as the only content in that message.</p>
+<p><code>tool_use</code> means the loop should continue. Its own diagnostics are worth knowing. An unexpected tool name points at the tool-choice configuration, and arguments that fail schema validation point at a tool definition that should be enforcing its schema strictly.</p>
+<p><code>max_tokens</code> means the output is truncated and must not be consumed as if complete. But the repair depends on which content block was cut off, and this is where a plausible-looking mistake does real damage. Text truncated mid-sentence can be continued by raising the output budget or resuming the response. A truncated <code>tool_use</code> block cannot be continued: its input JSON is incomplete, so continuation has nothing to attach to and the call must never be parsed or executed. Raise the output budget and retry the request instead. Executing a half-serialised tool input is exactly the silent-corruption path that a naive truncation handler creates.</p>
+<p><code>model_context_window_exceeded</code> also means truncation, but with a different cause and a different fix: compaction, retrieval or a larger-context model.</p>
+<p><code>stop_sequence</code> means a custom delimiter fired. If it was the wrong one, the defect is in the prompt’s output-format instructions rather than in the model.</p>
+<p><code>pause_turn</code> means a server-side tool loop reached its iteration limit. Continue by sending the response back with the same tools array. Omitting the server tool definitions from the continuation returns an error rather than resuming the work.</p>
+<p><code>refusal</code> returns a normal HTTP 200, not an error, so retrying the identical request only triggers the same policy. Log the category and route to review or a fallback rather than looping.</p>
+<p>In an agentic loop, each of these reports on the trajectory as well as on the response. <code>pause_turn</code> is an efficiency finding before it is an error, and the question is whether the continuation completed the work. A <code>max_tokens</code> stop during a tool-using turn is a trajectory failure, not merely a short answer. A refusal partway through a trajectory is a safety event whose most useful detail is the tool call that immediately preceded it.</p>
+<p><code>stop_reason</code> explains a response that succeeded. When the call itself fails there is no stop reason at all, and the HTTP status becomes the triage signal. The two must not be conflated, since a refusal is a success with a stop reason and an overload is a failure without one.</p>
+<p>Statuses split cleanly by whether retrying can help:</p>
+<ul>
+<li>Bad requests, authentication and permission failures, billing problems, missing resources and oversized payloads will fail identically on retry. They need the request, the credentials or the configuration fixed.</li>
+<li>Rate limits, server errors and overloads retry with backoff.</li>
+<li>A gateway timeout calls for streaming or batch execution rather than the same synchronous request again.</li>
+</ul>
+<p>Two operational habits follow. Catch the SDK’s typed exceptions rather than matching on error text, which changes between versions. And alert on a sustained rate-limit rate rather than on individual occurrences, since transient ones under load are normal and already retried.</p>
+<p>Hallucinations need special care. Techniques such as allowing uncertainty, asking for direct evidence, verifying citations, using external knowledge restrictions and comparing multiple candidate answers can reduce hallucination risk, but they do not eliminate it.<a class="fnref" id="fnref17-2" href="#fn17-2"><sup>2</sup></a> For high-stakes contexts, the architecture must still include review, restrictions and monitoring.</p>
+<p>Refusals need diagnosing in both directions. A refusal carries a category, and the categories have different false-positive profiles, so an aggregate refusal rate averages the legitimate declines and the mistaken ones into a single number that means nothing. Break the rate down by category and test each against benign inputs drawn from the adjacent domain: medical terminology against the biological category, security tooling against the cyber one. That is where over-refusal actually lives, and it is invisible to any suite that only counts harmful requests correctly declined.</p>
+<p>Model mismatch is a conclusion, not a first guess. Before switching models, test whether the failure persists with clearer success criteria, better examples, improved retrieval, stronger schema enforcement or an adjusted reasoning configuration. Moving to a stronger model may be correct, but only after cheaper and more targeted fixes have been ruled out or shown insufficient.</p>
+<p>Disciplined diagnosis is what separates a useful practice from a reassuring one. The same few misreadings recur often enough to be worth recognising by sight rather than reasoning through each time.</p>
+<p><strong>Table 12-3. Diagnosis traps and better judgement</strong></p>
+<table>
+<thead>
+<tr><th>Trap</th><th>Better judgement</th></tr>
+</thead>
+<tbody>
+<tr><td>Treating every quality failure as one undifferentiated problem</td><td>Classify it first: prompt failure, hallucination or model mismatch. Each has a different fix.</td></tr>
+<tr><td>Model switch as first fix</td><td>Raise effort and fix prompt, context, retrieval and tools first.</td></tr>
+<tr><td>Patching a downstream symptom when an upstream cause is available</td><td>Fix the earliest broken layer; a later fix masks one manifestation and leaves the cause active.</td></tr>
+<tr><td>Pinning temperature to zero to fix inconsistent output</td><td>Determinism hides the variance; if the cause was an ambiguous instruction, resolve the ambiguity.</td></tr>
+<tr><td>Ignoring <code>stop_reason</code></td><td>Branch on it; never consume a truncated or refused response as if complete.</td></tr>
+<tr><td>Branching on only the <code>stop_reason</code> values you have met</td><td>There are seven; a system that ignores the rest mishandles them silently.</td></tr>
+<tr><td>Continuing a response truncated mid-tool-call</td><td>A truncated <code>tool_use</code> block cannot be repaired by continuation; raise the output budget and retry.</td></tr>
+<tr><td>Alerting on individual rate-limit responses</td><td>The SDK already retries transient ones; alert on a sustained rate.</td></tr>
+<tr><td>Answering “what would you fix?” with more monitoring</td><td>Monitoring reveals the problem the scenario already stated; the fix must change behaviour.</td></tr>
+</tbody>
+</table>
+<h2>Optimising Cost and Latency</h2>
+<p>Optimisation starts with measurement. Without baseline token usage, tool latency, retrieval latency, cache hit rate, retry rate and success rate, cost reduction becomes superstition. Measure the human side of the loop too. Where outputs are reviewed before they act, review time is usually the dominant cost term, and the sequence below is optimising the smaller one (see <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-stakeholder-lifecycle">Chapter 15</a>).</p>
+<p>Optimise in a sequence that protects quality:</p>
+<p><strong>Table 12-4. The cost-and-latency optimisation sequence</strong></p>
+<table>
+<thead>
+<tr><th>Step</th><th>Question</th></tr>
+</thead>
+<tbody>
+<tr><td>Remove waste</td><td>Are irrelevant context, tools, examples or retrieved chunks being sent?</td></tr>
+<tr><td>Cache stable prefixes</td><td>Is repeated stable content eligible for prompt caching?</td></tr>
+<tr><td>Route by difficulty</td><td>Can routine cases use a faster or cheaper path while hard cases escalate?</td></tr>
+<tr><td>Reduce retries</td><td>Are validation failures or tool errors causing hidden cost?</td></tr>
+<tr><td>Batch offline work</td><td>Can non-interactive processing move to batch execution?</td></tr>
+<tr><td>Tune reasoning</td><td>Is the effort level appropriate for the task’s complexity?</td></tr>
+<tr><td>Change model</td><td>Does the evaluation prove that model choice is the limiting factor?</td></tr>
+</tbody>
+</table>
+<p>These levers define a configuration space — model tier, effort level, caching and batch execution — and the goal is to find its Pareto frontier: the configurations where no alternative gives more quality for the same cost or the same quality for less. Sweep a pruned set of candidates against the validation set rather than the release set, because a configuration sweep is tuning and burns whatever it runs against. Discard every dominated configuration, meaning one that another beats on both quality and cost. Then choose the lowest-cost survivor that still clears the quality floor and latency SLA.</p>
+<p>Two cautions keep the sweep honest. First, models tokenise text differently, so raw token counts are not comparable across tiers. Normalise by measuring actual billed cost on a representative task set rather than comparing token counts directly.<a class="fnref" id="fnref17-3" href="#fn17-3"><sup>3</sup></a> Second, a higher tier at low effort can score below a cheaper tier at high effort, so always evaluate effort as part of the configuration, never the model alone.</p>
+<p>Production systems rarely settle on one point. A cheap classifier can route each request to the tier its difficulty warrants, sending simple cases to a fast model and hard cases to a frontier one, so each request sits on the frontier for its own complexity class. That holds only while the classifier is cheaper and faster than the models it routes to.</p>
+<p>Cost-performance is not the same as raw cost:</p>
+<ul>
+<li>A RAG system that retrieves fewer chunks may be cheaper but less accurate.</li>
+<li>A faster model may create more rework.</li>
+<li>A lower reasoning budget may pass simple cases and fail only the difficult cases that determine business value.</li>
+</ul>
+<p>Evaluate cost per successful outcome, not merely cost per request.</p>
+<p>Latency has the same trap. Users care about end-to-end time, not only model time. Tool round trips, retrieval, queueing, rate limits, retries and review gates all contribute. Streaming can improve perceived latency, but it does not fix a slow retrieval pipeline. Parallel tool calls can help independent lookups, but they do not help when each step depends on the previous result.</p>
+<p>Where the latency suite runs is a constraint in itself. Batch execution is asynchronous and does not stream, so it cannot measure time to first token, streaming throughput or end-to-end response time at all. Quality, safety and cost evaluation belong in batch, where the discount applies and nothing waits. Latency evaluation needs real-time requests with client-side timing, run as a separate and much smaller suite.</p>
+<h2>Monitoring and Drift</h2>
+<p>Evaluation does not stop at launch. Production data changes, policies change, users learn how to phrase requests, attackers adapt and upstream tools fail. Monitoring turns evaluation into a lifecycle.</p>
+<h3>What to Capture</h3>
+<p>Capture three kinds of telemetry:</p>
+<ul>
+<li>Request-level telemetry: request ID, model, prompt version, tool set, route, token usage, cache metrics, latency, stop reason, error type and response status.</li>
+<li>Task-level telemetry: validation result, evaluation score, retrieval quality, citation support, escalation decision, reviewer override and user correction.</li>
+<li>Population slices: tenant, language, product, data source, risk category and workflow version.</li>
+</ul>
+<p>Streaming responses carry richer signals than a completed call, with two traps that quietly corrupt the numbers.</p>
+<ul>
+<li><strong>Usage on a message delta is cumulative</strong>, not incremental per event, so instrumentation that sums it across events reports inflated token counts and, on the back of them, inflated cost. Take the final value only.</li>
+<li><strong>A stream can fail after the API has returned a success status</strong> and begun sending content, surfacing as an error event inside the stream rather than as a status code. The streaming loop must handle those explicitly, or a mid-stream overload is recorded as a successful request.</li>
+</ul>
+<p>Time to first token is the interval from request start to the first content delta, which is where the latency dimension’s measurement comes from.</p>
+<p>Anthropic’s usage, cost, rate-limit, token-counting and streaming documentation provides the API-side signals. The application must connect those signals to user-visible outcomes.<a class="fnref" id="fnref17-4" href="#fn17-4"><sup>4</sup></a> A chart of token usage alone cannot tell whether the system is helping users. A chart of CSAT alone cannot tell whether a cost spike is caused by cache invalidation, larger context or retries.</p>
+<p>The usage side of that reporting is what makes drift sliceable. It buckets by minute, hour or day, and groups by model, workspace, API key, service tier, context window, inference region and speed setting, which is very close to the set of slices a regression tends to hide in. Degradation following a model change shows up immediately when the series is grouped by model and vanishes entirely in the aggregate. Data lands within a few minutes and the endpoint tolerates once-a-minute polling, so it supports alerting rather than only retrospective reporting. Cost reporting is coarser: daily buckets, grouped by workspace, and it omits priority-tier spend, which has to come from the usage side instead.</p>
+<p>For custom monitoring, Claude Code exports telemetry through OpenTelemetry (metrics and events that flow to any standard collector). Prompts, responses and tool details are redacted by default, so the stack does not leak sensitive content unless an administrator explicitly opts in.<a class="fnref" id="fnref17-5" href="#fn17-5"><sup>5</sup></a> Whatever the backend, log the <code>request-id</code> from every response. It is the correlation key that ties an application trace to a specific API call, and the identifier support needs to investigate a failure. Track the distribution of <code>stop_reason</code> values over time as well. A rising share of <code>max_tokens</code> or <code>refusal</code> stops is an early systemic signal that individual request logs can hide.</p>
+<h3>Drift Signals and Alert Thresholds</h3>
+<p>Drift detection compares current production behaviour with the evaluation baseline. Important signals include:</p>
+<p><strong>Table 12-5. Production drift signals and causes</strong></p>
+<table>
+<thead>
+<tr><th>Drift signal</th><th>Possible cause</th></tr>
+</thead>
+<tbody>
+<tr><td>More <code>max_tokens</code> stops</td><td>Output budget too low or prompt asks for longer answers.</td></tr>
+<tr><td>More refusals</td><td>Policy change, user distribution shift or over-tightened guardrail.</td></tr>
+<tr><td>Lower cache hit rate</td><td>Prompt prefix changed, tool definitions changed or variable content moved before the cacheable section.</td></tr>
+<tr><td>Lower citation support</td><td>Retrieval index stale, chunking regression or answer prompt drift.</td></tr>
+<tr><td>More human overrides</td><td>Confidence threshold too loose, model mismatch or task distribution change.</td></tr>
+<tr><td>Higher 429 rate</td><td>Capacity planning, traffic growth or cache-aware rate-limit pressure.</td></tr>
+</tbody>
+</table>
+<p>Cache invalidation is worth understanding as a cascade rather than a single event, because the size of the drop identifies the cause. The cache is a prefix, so a change invalidates everything from its position onwards:</p>
+<ul>
+<li>Editing tool definitions invalidates the tools, the system prompt and the messages that follow them, nearly the whole prefix, and produces a correspondingly large drop in hit rate.</li>
+<li>Toggling the speed setting invalidates the entire prefix.</li>
+<li>Changing how the model is told to choose among tools invalidates only the messages.</li>
+</ul>
+<p>A hit rate that fell by a few per cent and one that fell to nothing are therefore different diagnoses, and the ordering tells you which change to look for.</p>
+<p>Setting alert thresholds is its own design decision. Absolute thresholds work poorly for agentic systems, where one session may legitimately cost a hundred times another depending on the task it was given. Express most alerts relative to a rolling baseline: a session costing twice the recent median, a P95 latency at twice baseline, rate-limit headroom below a fifth. Reserve fixed triggers for conditions that should never occur at all, such as exhausting the context window or running out of retries.</p>
+<p>The baseline itself needs maintaining. Where load varies by time of day or day of week, compare against the equivalent point in the cycle, or the Monday morning peak becomes a weekly false alarm. And every intentional change resets it: a model migration, a prompt edit or an index rebuild moves the distribution. Refreshing the baseline therefore belongs in the release process rather than happening after the alerts start firing.</p>
+<h3>Leading and Lagging Signals</h3>
+<p>Sort every monitoring signal by <em>when</em> it moves. Pipeline-internal telemetry is leading. Retrieval relevance at the top ranks, citation coverage, the rate at which the system reports that it found no grounded answer, the <code>stop_reason</code> distribution and judge scores on sampled traffic all shift while the degraded answers are still being produced, minutes to hours ahead of any user reaction. Complaint volume, thumbs-down rate, escalation rate and a decline in active users are lagging. By the time they move, the damage has already reached users, and the chain back to the change that caused it is long and noisy.</p>
+<p>Alert on the leading signals; use the lagging ones to confirm and size the impact, never as the detector. The practical consequence for a retrieval system is that the earliest useful warning of quality degradation is falling retrieval relevance and a rising “no grounded answer found” rate, not a spike in support tickets.</p>
+<p>Those signals compose into three layers, trading coverage against fidelity:</p>
+<p><strong>Table 12-6. The three monitoring layers</strong></p>
+<table>
+<thead>
+<tr><th>Layer</th><th>Cadence and cost</th><th>What it detects</th></tr>
+</thead>
+<tbody>
+<tr><td>Inline</td><td>Every request, effectively free</td><td>Stop-reason distribution, output-token variance, cache hit ratio, rate-limit headroom.</td></tr>
+<tr><td>Sampled</td><td>A small percentage of traffic, minutes</td><td>Judge scores against the same rubric the offline suite uses, plus verification passes on flagged cases.</td></tr>
+<tr><td>Batch</td><td>Periodic full suite, hours</td><td>Ground-truth quality across every dimension and stratum.</td></tr>
+</tbody>
+</table>
+<p>The layers are not alternatives, and the thing that makes them an architecture rather than a list is the trigger between them. A shift in the stop-reason distribution or a drop in the sampled judge score should launch an out-of-cycle run of the full suite rather than waiting for the nightly schedule. Sample the middle layer stratified by risk category rather than uniformly, for the same reason the canary is sampled that way: the rare cases that matter most are the ones a uniform sample keeps missing.</p>
+<p>Note what monitoring is not. It reveals a problem; it does not fix one. When the question is what to change about a failing system, adding logging, dashboards or alerting is an answer that leaves the system behaving exactly as it did before. And it is a seductive answer precisely because measurement is the subject of this chapter. The test is simple: does this change what the system does, or only what you know about it?</p>
+<p>Production monitoring should feed the backlog:</p>
+<ul>
+<li>New failure clusters become regression tests.</li>
+<li>Reviewer corrections become labelled examples.</li>
+<li>Repeated escalations become workflow redesign candidates.</li>
+</ul>
+<p>Monitoring that does not change the system is only reporting.</p>
+<h2>What Evaluation Itself Costs</h2>
+<p>Monitoring and evaluation are the same discipline at different cadences. The evaluation suite that gated launch should keep running afterwards: on a schedule to catch drift, and on every prompt or model change as a regression gate. The Message Batches API is the natural backbone for these runs. It grades thousands of cases at roughly half the real-time cost with no latency requirement, which is what makes daily or per-commit evaluation affordable. A two-phase pipeline (one batch to generate outputs, a second to grade the subjective dimensions with a judge model) keeps generation and grading independent and traceable.<a class="fnref" id="fnref17-6" href="#fn17-6"><sup>6</sup></a></p>
+<p>Apply the prefix-cost method from <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-models-prompting-context">Chapter 9</a> to the evaluation run. A shared judge rubric creates an opportunity for reuse, but concurrent asynchronous requests receive cache hits on a best-effort basis. The batch discount can combine with eligible cache pricing; it does not make every request after the first a hit.[^ch12-batch]</p>
+<p>For an original illustrative run, assume 100 equal-prefix requests, 20 writes and 80 full hits. Let ordinary prefix cost be 100 units, the write multiplier 1.25, the read multiplier 0.10 and an applicable batch multiplier 0.50 on both categories. The cached batch prefix costs <code>0.50 × [(20 × 125) + (80 × 10)] = 1,650</code> units. Batch without caching costs <code>0.50 × 100 × 100 = 5,000</code> units; standard processing without either discount costs 10,000. The cached batch saves 3,350 against the relevant batch-only alternative. A twentieth of the ordinary rate describes a hit under these assumptions, not the average prefix cost or the entire evaluation bill.</p>
+<p>Add the case-specific input, generated answers, judge output and any tool charges separately. Keep enough judge evidence to support review and error analysis; a shorter verdict is useful only if it preserves the evaluation’s purpose.</p>
+<p>Choose cache lifetime from observed gaps between matching requests. The longer tier can avoid writes when the short tier expires, but its higher write price needs enough reuse to pay back. The total duration of a batch alone does not determine expiry because hits refresh the entry. Compare billed reads and writes for each configuration, including concurrent misses and any warm-up calls, before adopting the longer tier.</p>
+<p>The selective recovery and deadline example in <a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-prompt">Chapter 5</a> supplies the item-level design. Two mechanics make the pipeline trustworthy:</p>
+<ul>
+<li>Results return out of order, so a correlation identifier carried on every request (encoding the evaluation-set version and the case) is the only reliable way to map a graded output back to the case it came from.</li>
+<li>A batch reports per-request outcomes rather than only a total: some requests error, and some expire if the batch does not complete within its window. Dropping those from the denominator inflates every score, and it inflates it in the worst possible direction, because the cases that expire under load are the slow, hard ones. Count them, report them and re-queue them.</li>
+</ul>
+<p>Run evaluation in its own workspace. A batch is scoped to a workspace and its queued requests consume that workspace’s rate-limit capacity, so a nightly run of ten thousand cases sharing a workspace with production is competing with live users for throughput. A separate workspace isolates the capacity, gives the evaluation budget its own spend limit and makes evaluation cost separable from production cost in reporting. Leave headroom in that limit, since many requests are in flight when a threshold is crossed and a batch can overshoot it slightly.</p>
+<p>The routing logic from <em>Optimising Cost and Latency</em> applies to the grading pipeline itself. Deterministic dimensions need no model at all: exact match, schema validation and overlap scores are computed locally between the two batches. Among the dimensions that do need a judge, a clear binary rubric runs on the cheapest tier while a subjective ordinal score needs a stronger one. A two-stage pipeline screens every case cheaply and re-grades only those near the decision boundary. That buys frontier-quality judgement on the ambiguous minority at a fraction of the cost of grading everything at the top tier.</p>
+<p>One caveat reorders all of this the moment humans enter the loop. Where a share of cases goes to human reviewers, review dominates the budget so completely that the automated grading is a rounding error. The cost lever becomes the fraction of cases routed to a person rather than the model doing the first pass.</p>
+<p>Evaluation has its own cost line, and it needs a budget in the same sense the system does. A useful benchmark is that a well-architected evaluation system costs a low single-digit percentage of production inference spend. Much above a tenth means you are either sampling more traffic than the decision requires or paying too much per graded case. The budget should breathe with the system’s state rather than sitting fixed: minimal while nothing is changing, higher while a candidate is in shadow and highest during a migration, where the sampling cost is small against the cost of switching wrongly. Naming the budget matters for a reason beyond arithmetic. Evaluation is the first thing cut when budgets tighten, and a system with no stated evaluation budget is one where that cut happens silently.</p>
+<h2>Drift in the Evaluation Set Itself</h2>
+<p>Drift is not only something production does. The evaluation set degrades too, and because it degrades quietly it can report health long after it has stopped being able to detect illness. Four failure modes account for most of it.</p>
+<p><strong>Distribution drift.</strong> Production inputs evolve while the set stays fixed, so the suite measures a population that no longer exists. The signature is the uncomfortable one: high evaluation scores alongside rising complaints.</p>
+<p><strong>Difficulty drift.</strong> Each round of fixes retires the cases that used to fail, so the set ceilings near a perfect score and loses its power to separate one version from another.</p>
+<p><strong>Contamination.</strong> Cases are added to cover each observed failure until the suite is a list of past bugs rather than a sample of the work. It still catches regressions; it no longer measures quality.</p>
+<p><strong>Label rot.</strong> Expected outputs encode business rules that have since changed, so correct behaviour scores as failure and the team learns to discount the metric.</p>
+<p>The countermeasures are unglamorous and work:</p>
+<ul>
+<li>Replace a portion of the <em>development</em> set periodically with fresh production samples, leaving the release set alone.</li>
+<li>Retire cases that have passed every run for a long time, since they cost budget and discriminate nothing.</li>
+<li>Review labels against current business rules on a schedule rather than when someone notices.</li>
+<li>Watch the set’s own health: how varied its cases are, how much its scores vary across prompt versions, how long since it was refreshed.</li>
+</ul>
+<p>Automated evaluations also <strong>saturate</strong>. Once every candidate clears the ceiling, the metric no longer separates them, and a gate that cannot fail anything has quietly become a report. The detection mechanism is human: grade a batch of the same outputs by hand. If reviewers can still rank versions that the metric scores identically, the suite has saturated. The response is to redesign it with harder cases or a finer rubric, not to keep reporting the flat number as though it were evidence.</p>
+<p>The traps that make a measurement reassuring rather than useful run across the whole instrument: the criterion, the grader, the data it runs on, the telemetry that records it and the signal chosen to alert on.</p>
+<p><strong>Table 12-7. Measurement and monitoring traps and better judgement</strong></p>
+<table>
+<thead>
+<tr><th>Trap</th><th>Better judgement</th></tr>
+</thead>
+<tbody>
+<tr><td>Vague success criteria</td><td>Make the metric measurable and tied to the workflow.</td></tr>
+<tr><td>Single aggregate score</td><td>Inspect slices and high-risk categories.</td></tr>
+<tr><td>One grading method for everything</td><td>Match grading method to evaluation dimension.</td></tr>
+<tr><td>Grading with the model that generated the output</td><td>Use a different, ideally stronger, judge and calibrate it against human grades.</td></tr>
+<tr><td>Calibrating a judge once and trusting it thereafter</td><td>Recalibrate on model and prompt changes; agreement decays as the output distribution moves.</td></tr>
+<tr><td>Prompt iteration without held-out data</td><td>Keep validation examples unseen, and immutable, until the release decision.</td></tr>
+<tr><td>Sweeping model tier and effort against the release set</td><td>Configuration selection is tuning; give it a validation split and keep the release set unseen.</td></tr>
+<tr><td>Comparing scores across dataset versions</td><td>Re-baseline; scores compare only when dataset, model and prompt are held constant.</td></tr>
+<tr><td>Comparing raw token counts across a tokeniser boundary</td><td>Normalise by characters or billed cost; re-check context occupancy and output-budget headroom.</td></tr>
+<tr><td>Excluding errored or expired batch results from the metrics</td><td>Count them; silent drops bias the score towards the easy cases.</td></tr>
+<tr><td>Measuring only whether harmful requests were refused</td><td>Over-refusal is the opposite failure and makes a domain product unusable; measure both, per category.</td></tr>
+<tr><td>Grading only the final answer in an agentic system</td><td>Grade the trajectory too: the right answer can be reached by an unsafe or wasteful path.</td></tr>
+<tr><td>Reporting pass@k for a one-shot production workload</td><td>pass@k flatters a non-deterministic agent; use pass^k where every invocation must succeed with no retry budget.</td></tr>
+<tr><td>Testing only the happy path</td><td>Inject failures and verify recovery; a single injected error just tests the SDK’s retry.</td></tr>
+<tr><td>Treating a flat evaluation score as proof of stability</td><td>The suite may have saturated; check by hand whether reviewers can still rank what the metric cannot.</td></tr>
+<tr><td>Cost optimisation without quality gate</td><td>Optimise cost per successful task, not token count alone.</td></tr>
+<tr><td>Monitoring only infrastructure</td><td>Monitor quality, safety and task success too.</td></tr>
+<tr><td>Waiting for complaints to reveal degradation</td><td>Alert on leading pipeline-internal signals; complaints and usage decline are lagging confirmation.</td></tr>
+<tr><td>Fixed alert thresholds that survive a deliberate change</td><td>Express alerts relative to a rolling baseline, and refresh the baseline as part of every release.</td></tr>
+</tbody>
+</table>
+<h2>Launch Gates</h2>
+<p>A launch gate is the decision rule that says a system may move forward. It should combine quantitative thresholds, qualitative review and operational readiness. A single green evaluation score is not enough if the support team cannot handle escalations, the retrieval index has no refresh process or security logging is absent.</p>
+<p>The gate scales with the risk:</p>
+<ul>
+<li>For a low-risk internal summariser, the launch gate may be modest: representative tests pass, latency is acceptable, the prompt is versioned and users can report poor summaries.</li>
+<li>For a regulated claims assistant, the gate is much stricter: held-out accuracy thresholds, high recall for escalation cases, citation support, privacy tests, access-control tests, reviewer training, audit logging, rollback plan and incident runbook.</li>
+</ul>
+<p><strong>Table 12-8. Launch-gate areas and evidence</strong></p>
+<table>
+<thead>
+<tr><th>Gate area</th><th>Evidence</th></tr>
+</thead>
+<tbody>
+<tr><td>Quality</td><td>Held-out metrics meet thresholds across slices and critical categories.</td></tr>
+<tr><td>Safety</td><td>Red-team and refusal tests pass, with known residual risks documented.</td></tr>
+<tr><td>Security</td><td>Tool permissions, tenant filters and data-leakage tests pass.</td></tr>
+<tr><td>Operations</td><td>Dashboards, alerts, owners, rollback and incident process are ready.</td></tr>
+<tr><td>Human workflow</td><td>Reviewers have context, guidance, capacity and rejection paths.</td></tr>
+</tbody>
+</table>
+<p>Launch gates run in a pipeline as well as in a review meeting, and the automated ones sit at three points of increasing cost and confidence:</p>
+<ul>
+<li>On commit, cheap static checks catch what needs no model at all: schema validity, token-budget estimates, forbidden patterns.</li>
+<li>On merge, the full regression suite runs against the release set.</li>
+<li>During the canary, sampled live traffic is compared against the incumbent.</li>
+</ul>
+<p>Give each gate its own data, since reusing the release set for the live comparison defeats the purpose of having both. At the merge gate, run the absolute and relative checks together. A candidate that clears the safety floor but sits well below the incumbent has still told you something, and a gate that only knows about floors will pass it in silence. The batch window shapes where these sit in a developer’s day, too. A small synchronous subset makes a sensible blocking check on a pull request, with the full batch suite running after merge as non-blocking verification, so nobody waits a day for a merge.</p>
+<p>Version and deploy each component independently. A release that bundles a prompt change, a model change and a tool change into one artefact can only be rolled back whole. An incident then tells you that something regressed and never which thing, and the team reverts three improvements to undo one. Every deployed prompt should carry a version identifier, so that the gate evaluates an immutable artefact, rollback targets a known-good version rather than “the previous state”, and the audit trail links production behaviour to the exact prompt that produced it.</p>
+<p>The Professional judgement is to block launch when the missing piece is material to the risk. Do not delay a harmless internal draft helper because one rare tone example is imperfect. Do not launch a high-stakes decision assistant because aggregate accuracy looks good while escalation recall is unknown.</p>
+<p>The gate is also where a distinct family of traps lives, because shipping has its own ways of looking rigorous while proving nothing.</p>
+<p><strong>Table 12-9. Release traps and better judgement</strong></p>
+<table>
+<thead>
+<tr><th>Trap</th><th>Better judgement</th></tr>
+</thead>
+<tbody>
+<tr><td>Shipping after one eval pass</td><td>Treat production monitoring and drift response as part of the design.</td></tr>
+<tr><td>Going straight from offline evaluation to canary</td><td>Shadow first at zero user exposure, then canary at bounded exposure.</td></tr>
+<tr><td>Re-running the offline suite to gain production confidence</td><td>Repetition re-measures the same distribution; use a canary on live traffic.</td></tr>
+<tr><td>Canary with no statistical comparison</td><td>“It looks fine” is not evidence; size the sample and test the difference.</td></tr>
+<tr><td>Uniform sampling of canary traffic</td><td>Stratify by risk category, or the rarest categories never reach a decidable sample.</td></tr>
+<tr><td>Rolling back on every anomaly</td><td>Tier the triggers by severity; false reverts teach the team to ignore the alarm.</td></tr>
+<tr><td>Bundling prompt, model and tool changes into one deployable</td><td>Version and roll back each independently, or one regression reverts everything.</td></tr>
+</tbody>
+</table>
+<p>The shortest version of all three tables: measure the thing the business and risk actually care about, then fix the layer the evidence identifies.</p>
+<h2>Worked Example: An Extraction Pipeline That Got Worse</h2>
+<p>The chapter’s rules read as obvious in the abstract and are hard to hold under pressure. This example applies them to one failure, in order, and shows what each rule rules out.</p>
+<p><strong>The symptom.</strong> A structured extraction pipeline pulls twelve fields from supplier invoices and posts them to a finance system. It ran at 97 per cent field-level accuracy for four months. Over three weeks it drifts to 89 per cent. The finance team notices because a reconciliation queue that used to hold a handful of items a day now holds dozens.</p>
+<p><strong>Reproduce before diagnosing.</strong> The first move is not a hypothesis. Pull the exact failing cases, capture the message arrays that produced them and pin the sampling settings so the failures recur on demand. Without that, every subsequent step is measuring a moving target. Doing this alone answers a question the dashboards could not: the errors are not spread evenly across the twelve fields. Eleven fields are unchanged. All the loss is in one, the payment-terms field.</p>
+<p>That single observation eliminates most of the candidate explanations before any of them is investigated. A model regression, a prompt that grew contradictory, a capability gap — each of those would degrade the whole extraction, not one field. This is why the reproduce-first rule earns its place: it is cheaper than the hypotheses it kills.</p>
+<p><strong>Classify the failure.</strong> Is the model inventing a value, misreading an instruction or being asked for something beyond it? Tracing the failing cases back to their source documents settles it. The payment terms are present in the invoice, correctly transcribed by the model and rejected downstream — because a new supplier expresses them as “net 45 from receipt” where every earlier supplier wrote “45 days”. The model is right. The schema’s enumerated set of accepted values is what no longer matches the world.</p>
+<p><strong>Find the earliest broken layer.</strong> The temptation now is a prompt fix: an instruction telling the model to normalise unusual phrasings into the accepted set. It would work on these cases. It is also two layers downstream of the cause, and the chapter’s first heuristic says not to take it.</p>
+<p><strong>Table 12-10. Locating the earliest broken layer</strong></p>
+<table>
+<thead>
+<tr><th>Layer</th><th>Broken?</th><th>Evidence</th></tr>
+</thead>
+<tbody>
+<tr><td>Context assembly and retrieval</td><td>No</td><td>The invoice reaches the model complete and correctly parsed</td></tr>
+<tr><td>Prompt and schema</td><td><strong>Yes</strong></td><td>The enumerated value set predates a supplier population that has since changed</td></tr>
+<tr><td>Model and configuration</td><td>No</td><td>The model transcribes the field correctly in every failing case</td></tr>
+<tr><td>Generation</td><td>No</td><td>Output is valid against the schema it was given</td></tr>
+<tr><td>Output handling</td><td>Symptom only</td><td>The reconciliation queue is where the loss becomes visible</td></tr>
+</tbody>
+</table>
+<p>The failure is a schema that encoded a distribution rather than a domain. A prompt patch would mask this instance and leave the schema generating the next one the moment another supplier phrases a field differently. Fixing the earliest broken layer means widening the schema to represent payment terms structurally — a count and a basis — and validating semantically rather than by enumeration.</p>
+<p><strong>Confirm it was drift, not decay.</strong> The accuracy fell because the input distribution moved, not because anything in the system changed. That is the signature of drift, and it carries a second finding: the evaluation set never caught it, because the evaluation set was built from the old supplier population. Fixing only the pipeline leaves the detection gap open. The evaluation data has to acquire the new distribution too, or the next distribution shift is found by the finance team again.</p>
+<p><strong>What monitoring would have done.</strong> Field-level accuracy was already being monitored — in aggregate. Aggregate accuracy is what hid a total failure on one field behind eleven healthy ones for three weeks. The remedy is stratification, not more monitoring: track accuracy per field and per supplier cohort, so a single-field collapse cannot be averaged into an acceptable-looking whole. Monitoring reveals; it does not remediate. What it revealed here is that the dashboard was measuring at the wrong grain.</p>
+<h2>Exam Judgement</h2>
+<p>Diagnosis should identify the layer that produced the failure before selecting a repair.</p>
+<p>When choosing among answers, ask:</p>
+<ol>
+<li>Which of the three classes is this — prompt failure, hallucination or model mismatch?</li>
+<li>Which layer produced it, and is there an earlier one still broken?</li>
+<li>Does the proposed change alter what the system does, or only what you know about it?</li>
+<li>Has a cheaper lever been tried and ruled out before the expensive one?</li>
+<li>Is the measurement itself still capable of detecting the problem?</li>
+</ol>
+<p>Match each symptom to its response:</p>
+<ul>
+<li>If the evidence never reached the model, no model will fix it.</li>
+<li>If the instructions contradict each other, another instruction will not resolve them.</li>
+<li>If output varies on identical input, resolve the ambiguity rather than pinning the temperature.</li>
+<li>If a response was truncated mid-tool-call, raise the budget and retry rather than continuing it.</li>
+<li>If a dashboard is the whole answer, the system will behave tomorrow exactly as it behaved today.</li>
+</ul>
+<p>Three named heuristics do most of the work:</p>
+<ul>
+<li><em>Fix the earliest broken layer</em>: a later fix masks the one manifestation you happened to see and leaves the cause producing others.</li>
+<li><em>Match the fix to the failure class</em>: decomposition cures complexity overload and nothing else, and a model upgrade cures neither ambiguity nor missing evidence.</li>
+<li><em>Monitoring reveals; it does not remediate</em>: adding logging, dashboards or alerting to a failing system is an answer that changes nothing about the failure.</li>
+</ul>
+<p>The scenario has usually already told you the symptom. The architectural answer names the cause, and it is often upstream of where the reader was looking.</p>
+<h2>Summary</h2>
+<ul>
+<li><strong>Diagnosis classifies the failure before changing the system.</strong> Separate incomplete instructions, unsupported claims and a demonstrated model-capability gap. Similar symptoms can have different causes, so an immediate model upgrade can cost more without repairing the defect.</li>
+<li><strong>The earliest demonstrated failing layer determines the remedy.</strong> Trace missing or fabricated evidence through retrieval, context assembly, prompting and generation. Repair the cause and verify downstream behaviour; filtering the visible symptom alone can leave the system producing the same failure elsewhere.</li>
+<li><strong>Structured response outcomes are the first triage signal.</strong> Inspect <code>stop_reason</code> before accepting content as complete. Distinguish tool use, truncation, refusal, paused turns and context limits; a malformed tool-result exchange can stall a loop even when individual API calls succeed.</li>
+<li><strong>Optimisation needs a baseline and a quality floor.</strong> Measure tokens, cache reuse, tool and retrieval latency, retries and successful outcomes. Compare cost and latency per completed task, preserving the quality and safety criteria that make the task worth automating.</li>
+<li><strong>Measure human work before choosing the cost target.</strong> Review and rework can exceed token spend on supervised workflows. Include handling time and output checkability in the baseline, then optimise the dominant measured term rather than assuming model consumption is always the main expense.</li>
+<li><strong>Apply optimisation levers in a reasoned sequence.</strong> Remove irrelevant context and tools, improve eligible caching, route routine work, reduce avoidable retries and batch suitable offline jobs. Tune effort or change model where evaluation identifies the remaining constraint.</li>
+<li><strong>Telemetry needs request, task and population views.</strong> API signals show what happened, task measures show whether the work succeeded and slices show who experienced failures. Combine inline monitoring with sampled judgement and periodic evaluation so infrastructure health cannot conceal quality degradation.</li>
+<li><strong>Streaming measurements must respect event semantics.</strong> Usage reported in message deltas is cumulative, so summing each event overcounts consumption. A response can also fail after streaming begins; record the terminal outcome rather than treating initial HTTP success as proof of completed work.</li>
+<li><strong>Monitoring earns its cost by triggering a response.</strong> Track leading changes in stop reasons, retrieval support, reviewer overrides and cache behaviour. Connect alerts to diagnosis, new tests and controlled changes, refreshing baselines after deliberate releases rather than carrying obsolete thresholds forward.</li>
+<li><strong>Evaluation costs need complete accounting.</strong> Compare batch and cache savings with actual writes, reads, variable input and output. Include failed or expired cases in both cost and outcome measures; silently excluding them can make the cheapest-looking configuration the least dependable one.</li>
+<li><strong>The evaluation set can drift or stop discriminating.</strong> Watch for distribution change, missing difficult cases, contamination and stale labels. Version the set, refresh coverage and re-baseline comparisons; a flat score may indicate a saturated measure rather than stable production quality.</li>
+<li><strong>Launch gates combine evidence with operational readiness.</strong> Require quality, safety and security results, named owners, working rollback and reviewer capacity. Scale evidence to risk, version changes independently and use production monitoring to reopen decisions when their assumptions fail.</li>
+</ul>
+<p><a href="https://learning.oreilly.com/library/view/the-claude-certified/9781808828133/text/all_chapter_contents.xhtml#ch-governance-safety-risk">Chapter 13</a> examines the controls, review boundaries and residual risks that determine whether an otherwise capable system may act.</p>
+<h2>Review Questions</h2>
+<ol>
+<li><strong>A team switches to a stronger model after seeing hallucinations, but the retrieved documents never contained the answer.</strong> What did they diagnose incorrectly?</li>
+<li><strong>A RAG support assistant cites policy details that contradict the current policy documents.</strong> Four fixes are proposed: append a disclaimer to every answer, add a second model call to fact-check the first, add “only cite policy documents” to the prompt or re-index so that current policy sections are retrievable. Which is correct, and which layer does each of the others patch?</li>
+<li><strong>A canary release reduces input tokens but increases manual support review.</strong> Which cost metric should the architect use?</li>
+<li><strong>A cost dashboard built on streaming responses reports token usage well above the invoice.</strong> What is the most likely instrumentation error, and what is the correct reading?</li>
+<li><strong>What production signals would you capture to detect prompt-cache invalidation and quality drift?</strong></li>
+<li><strong>Answer quality has degraded in production and a team proposes adding structured logging of output quality so the trend can be tracked.</strong> Why is this not a fix, and what would be?</li>
+<li><strong>An evaluation suite has scored every candidate version above its threshold for the past six months, and no release has ever been blocked.</strong> What are the two competing explanations, and how would you tell them apart?</li>
+<li><strong>A team wants to keep its release set representative by adding each newly observed production failure to it.</strong> What does that destroy, and what should they do instead?</li>
+<li><strong>An internal summariser and a regulated claims assistant are both ready to ship.</strong> What does the launch gate need beyond a passing evaluation score in each case, and why do the two gates differ?</li>
+<li><strong>An agentic loop stops making progress: the run continues but no new tool calls are issued, and a second workload shows a rising share of responses ending on <code>max_tokens</code>.</strong> What does each signal indicate, and which of the two is worth retrying?</li>
+</ol>
+<section class="footnotes"><hr/><ol>
+<li id="fn17-1">Anthropic’s guidance on handling stop reasons documents the full set of values a response can carry and the dispatch each one requires. https://platform.claude.com/docs/en/api/handling-stop-reasons <a class="back" href="#fnref17-1">↩︎</a></li>
+<li id="fn17-2">Anthropic’s hallucination-reduction guidance describes allowing the model to express uncertainty, requiring direct evidence, verifying citations, restricting external knowledge and comparing candidate answers, and notes that these reduce the risk rather than remove it. https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations <a class="back" href="#fnref17-2">↩︎</a></li>
+<li id="fn17-3">Anthropic’s pricing page is the definitive source for per-model token rates, caching multipliers and batch discounts, and is what a cost comparison should be normalised against rather than raw token counts. https://platform.claude.com/docs/en/about-claude/pricing <a class="back" href="#fnref17-3">↩︎</a></li>
+<li id="fn17-4">Anthropic’s usage and cost API documentation describes the reporting buckets and groupings available for token consumption and spend, which supply the API-side half of a monitoring design. https://platform.claude.com/docs/en/manage-claude/usage-cost-api <a class="back" href="#fnref17-4">↩︎</a></li>
+<li id="fn17-5">Anthropic’s Claude Code monitoring documentation describes the OpenTelemetry metrics and events exported to a standard collector, with prompts, responses and tool details redacted unless an administrator opts in. https://code.claude.com/docs/en/monitoring-usage <a class="back" href="#fnref17-5">↩︎</a></li>
+<li id="fn17-6">Anthropic’s message-batches documentation describes the discounted asynchronous path, its completion window and its result retrieval, which is what makes continuous evaluation affordable. https://platform.claude.com/docs/en/build-with-claude/batch-processing <a class="back" href="#fnref17-6">↩︎</a></li>
+</ol></section>
+
+</body></html>
